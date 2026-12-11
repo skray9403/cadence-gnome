@@ -1,0 +1,9 @@
+pub mod albums_view;
+pub mod dsp_panel;
+pub mod library_view;
+pub mod mini_player;
+pub mod nectar_sheet;
+pub mod now_playing;
+pub mod preferences_dialog;
+pub mod search_view;
+pub mod window;

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cadence_music.App</id>
+  <name>Cadence Music</name>
+  <summary>Native GNOME music player with YouTube Music, Apple Music artwork, 64-bit DSP, synced lyrics, and NectarLink</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <launchable type="desktop-id">io.github.cadence_music.App.desktop</launchable>
+  <description>
+    <p>
+      Cadence Music for GNOME is a 1:1 native Rust, GTK4, Libadwaita, and GStreamer port of Cadence Music.
+      It combines local FLAC/WAV/Opus library playback with YouTube Music InnerTube streaming, Apple Music
+      1200x1200 artwork cross-matching, a 64-bit RBJ biquad DSP engine (AutoEQ PEQ, 9-band GEQ, ISO 226
+      equal-loudness, BS2B crossfeed, Sing vocal reduction), synced LRC/YRC lyrics, MPRIS2 desktop controls,
+      and wire-compatible NectarLink LAN handoff with Android Cadence.
+    </p>
+  </description>
+</component>

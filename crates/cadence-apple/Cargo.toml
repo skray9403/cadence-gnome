@@ -1,0 +1,14 @@
+[package]
+name = "cadence-apple"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cadence-core = { path = "../cadence-core" }
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+regex.workspace = true
+urlencoding.workspace = true
+dirs.workspace = true

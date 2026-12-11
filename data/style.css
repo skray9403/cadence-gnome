@@ -1,0 +1,33 @@
+/* Solid GNOME 51 / Libadwaita styling — zero blur, zero glass, crisp Adwaita surfaces */
+.cadence-mini-player {
+  background-color: var(--headerbar-bg-color);
+  border-top: 1px solid var(--border-color);
+}
+
+.cadence-mini-art {
+  border-radius: 8px;
+  background-color: var(--card-bg-color);
+  padding: 6px;
+}
+
+.cadence-hero-art {
+  border-radius: 16px;
+  background-color: var(--card-bg-color);
+  padding: 24px;
+}
+
+.cadence-badge {
+  font-size: 0.78em;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+window.cadence-amoled {
+  --window-bg-color: #000000;
+  --view-bg-color: #000000;
+  --headerbar-bg-color: #080808;
+  --card-bg-color: #101010;
+}

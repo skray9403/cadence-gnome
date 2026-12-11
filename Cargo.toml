@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/cadence-core",
+    "crates/cadence-dsp",
+    "crates/cadence-innertube",
+    "crates/cadence-apple",
+    "crates/cadence-lyrics",
+    "crates/cadence-nectar",
+    "crates/cadence-gnome",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+regex = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util", "sync", "fs"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip"] }
+sha1 = "0.10"
+hex = "0.4"
+urlencoding = "2"
+dirs = "6"
+walkdir = "2"
+lofty = "0.22"
+chrono = { version = "0.4", features = ["clock"] }
+rand = "0.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Native GNOME 51 / Fedora 45 toolkit stack (matches fedora-preview)
+libadwaita = { version = "0.9.2", features = ["v1_6"] }
+gtk4 = { version = "0.11", features = ["v4_14"] }
+gdk4 = "0.11"
+gio = "0.22"
+glib = "0.22"
+gstreamer = "0.23"
+zbus = { version = "5", default-features = false, features = ["tokio"] }

@@ -1,0 +1,62 @@
+name: Build Cadence GNOME (Fedora)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-fedora:
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Install Fedora GNOME/GTK4/GStreamer dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git \
+            tar \
+            gzip \
+            rust \
+            cargo \
+            gcc \
+            gcc-c++ \
+            pkg-config \
+            gtk4-devel \
+            libadwaita-devel \
+            gstreamer1-devel \
+            gstreamer1-plugins-base-devel \
+            openssl-devel
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run pure-Rust workspace tests
+        run: cargo test --workspace --no-default-features
+
+      - name: Build release GNOME binary
+        run: cargo build --workspace --release
+
+      - name: Package release tarball
+        run: |
+          mkdir -p dist/cadence-gnome/data/icons/hicolor/scalable/apps
+          cp target/release/cadence-music dist/cadence-gnome/
+          cp data/io.github.cadence_music.App.desktop dist/cadence-gnome/data/
+          cp data/io.github.cadence_music.App.metainfo.xml dist/cadence-gnome/data/
+          cp data/icons/hicolor/scalable/apps/io.github.cadence_music.App.svg dist/cadence-gnome/data/icons/hicolor/scalable/apps/
+          cp install.sh dist/cadence-gnome/
+          cp README.md dist/cadence-gnome/
+          tar -czf cadence-gnome-linux-x86_64.tar.gz -C dist cadence-gnome
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cadence-gnome-linux-x86_64
+          path: cadence-gnome-linux-x86_64.tar.gz
+          retention-days: 30

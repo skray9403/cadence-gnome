@@ -1,0 +1,44 @@
+[package]
+name = "cadence-gnome"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "cadence-music"
+path = "src/main.rs"
+
+[features]
+default = ["gnome"]
+gnome = [
+    "dep:libadwaita",
+    "dep:gtk4",
+    "dep:gdk4",
+    "dep:gio",
+    "dep:glib",
+    "dep:gstreamer",
+    "dep:zbus",
+    "dep:tracing-subscriber",
+]
+
+[dependencies]
+cadence-core = { path = "../cadence-core" }
+cadence-dsp = { path = "../cadence-dsp" }
+cadence-innertube = { path = "../cadence-innertube" }
+cadence-apple = { path = "../cadence-apple" }
+cadence-lyrics = { path = "../cadence-lyrics" }
+cadence-nectar = { path = "../cadence-nectar" }
+
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+
+libadwaita = { workspace = true, optional = true }
+gtk4 = { workspace = true, optional = true }
+gdk4 = { workspace = true, optional = true }
+gio = { workspace = true, optional = true }
+glib = { workspace = true, optional = true }
+gstreamer = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true }

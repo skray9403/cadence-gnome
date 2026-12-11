@@ -1,0 +1,13 @@
+[package]
+name = "cadence-nectar"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cadence-core = { path = "../cadence-core" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+rand.workspace = true
+dirs.workspace = true

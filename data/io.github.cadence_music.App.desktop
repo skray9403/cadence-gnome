@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Cadence Music
+Comment=Native GNOME YouTube Music & lossless local player with 64-bit DSP and NectarLink
+Exec=cadence-music %U
+Icon=io.github.cadence_music.App
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;Music;GTK;
+Keywords=Music;Audio;YouTube Music;FLAC;DSP;AutoEQ;Lyrics;NectarLink;
+StartupNotify=true
+StartupWMClass=io.github.cadence_music.App
+MimeType=audio/flac;audio/mpeg;audio/mp4;audio/ogg;audio/opus;audio/wav;audio/x-wav;

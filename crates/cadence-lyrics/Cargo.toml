@@ -1,0 +1,16 @@
+[package]
+name = "cadence-lyrics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cadence-core = { path = "../cadence-core" }
+cadence-apple = { path = "../cadence-apple" }
+cadence-innertube = { path = "../cadence-innertube" }
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+urlencoding.workspace = true
+dirs.workspace = true
