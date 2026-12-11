@@ -156,8 +156,8 @@ impl AlbumsView {
 
         for (idx, t) in tracks.iter().enumerate() {
             let row = adw::ActionRow::builder()
-                .title(&glib::markup_escape_text(&format!("{}. {}", idx + 1, t.title)))
-                .subtitle(&glib::markup_escape_text(&t.formatted_duration()))
+                .title(&*glib::markup_escape_text(&format!("{}. {}", idx + 1, t.title)))
+                .subtitle(&*glib::markup_escape_text(&t.formatted_duration()))
                 .activatable(true)
                 .build();
             let on_play = self.on_play_track.clone();

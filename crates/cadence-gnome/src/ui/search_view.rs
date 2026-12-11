@@ -152,8 +152,8 @@ impl SearchView {
 
         for t in songs.iter().take(30) {
             let row = adw::ActionRow::builder()
-                .title(&glib::markup_escape_text(&t.title))
-                .subtitle(&glib::markup_escape_text(&format!(
+                .title(&*glib::markup_escape_text(&t.title))
+                .subtitle(&*glib::markup_escape_text(&format!(
                     "{} · {}",
                     t.artist, t.album
                 )))
@@ -174,8 +174,8 @@ impl SearchView {
                 .take(20)
             {
                 let row = adw::ActionRow::builder()
-                    .title(&glib::markup_escape_text(&col.title))
-                    .subtitle(&glib::markup_escape_text(&format!(
+                    .title(&*glib::markup_escape_text(&col.title))
+                    .subtitle(&*glib::markup_escape_text(&format!(
                         "{} · {}",
                         col.kind, col.subtitle
                     )))

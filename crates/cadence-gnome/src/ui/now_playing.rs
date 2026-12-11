@@ -161,8 +161,8 @@ pub fn show_now_playing_dialog(
     queue_list.set_selection_mode(gtk::SelectionMode::None);
     for t in state.up_next_tracks().iter().take(40) {
         let row = adw::ActionRow::builder()
-            .title(&glib::markup_escape_text(&t.title))
-            .subtitle(&glib::markup_escape_text(&format!(
+            .title(&*glib::markup_escape_text(&t.title))
+            .subtitle(&*glib::markup_escape_text(&format!(
                 "{} · {}",
                 t.artist,
                 t.formatted_duration()

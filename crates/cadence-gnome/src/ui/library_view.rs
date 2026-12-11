@@ -224,8 +224,8 @@ impl LibraryView {
             format!("{} · {}", track.artist, track.album)
         };
         let row = adw::ActionRow::builder()
-            .title(&glib::markup_escape_text(&track.title))
-            .subtitle(&glib::markup_escape_text(&subtitle))
+            .title(&*glib::markup_escape_text(&track.title))
+            .subtitle(&*glib::markup_escape_text(&subtitle))
             .activatable(true)
             .build();
 

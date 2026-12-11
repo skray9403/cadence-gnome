@@ -364,7 +364,7 @@ pub fn build_ui(app: &adw::Application) {
 
 fn load_css() {
     let provider = gtk::CssProvider::new();
-    provider.load_from_data(include_str!("../../../../data/style.css"));
+    provider.load_from_string(include_str!("../../../../data/style.css"));
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
