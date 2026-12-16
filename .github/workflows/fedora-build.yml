@@ -11,7 +11,7 @@ jobs:
   build-fedora:
     runs-on: ubuntu-latest
     container:
-      image: fedora:latest
+      image: registry.fedoraproject.org/fedora:latest
 
     env:
       CARGO_TERM_COLOR: always
