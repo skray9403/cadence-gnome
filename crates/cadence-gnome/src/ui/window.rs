@@ -3,7 +3,7 @@ use crate::mpris::{MprisCommand, MprisSnapshot, start_mpris_service};
 use crate::state::AppController;
 use crate::ui::albums_view::AlbumsView;
 use crate::ui::library_view::LibraryView;
-use crate::ui::now_playing::{AmberolPlayerCanvas, show_nectar_dialog};
+use crate::ui::now_playing::AmberolPlayerCanvas;
 use crate::ui::preferences_dialog::{apply_theme_mode, show_preferences_dialog};
 use crate::ui::search_view::SearchView;
 use cadence_core::Track;
@@ -28,10 +28,10 @@ pub fn build_ui(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Cadence Music")
-        .default_width(980)
+        .default_width(400)
         .default_height(660)
-        .width_request(360)
-        .height_request(480)
+        .width_request(340)
+        .height_request(440)
         .build();
 
     let prefs = controller.prefs_repo.load();
@@ -39,15 +39,16 @@ pub fn build_ui(app: &adw::Application) {
 
     let toast_overlay = adw::ToastOverlay::new();
     let split_view = adw::OverlaySplitView::builder()
-        .show_sidebar(true)
-        .min_sidebar_width(320.0)
-        .max_sidebar_width(440.0)
+        .show_sidebar(false)
+        .sidebar_position(gtk::PackType::End)
+        .min_sidebar_width(280.0)
+        .max_sidebar_width(360.0)
         .sidebar_width_fraction(0.42)
         .build();
 
     let bp_cond = adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
-        780.0,
+        720.0,
         adw::LengthUnit::Px,
     );
     let breakpoint = adw::Breakpoint::new(bp_cond);
@@ -88,17 +89,27 @@ pub fn build_ui(app: &adw::Application) {
     sidebar_toolbar.add_css_class("amberol-sidebar");
 
     let sidebar_stack = adw::ViewStack::new();
-    let sidebar_switcher = adw::ViewSwitcher::builder()
+    let sidebar_switcher_bar = adw::ViewSwitcherBar::builder()
         .stack(&sidebar_stack)
-        .policy(adw::ViewSwitcherPolicy::Narrow)
+        .reveal(true)
         .build();
 
     let sidebar_header = adw::HeaderBar::builder()
         .show_end_title_buttons(false)
         .show_start_title_buttons(false)
         .build();
-    sidebar_header.set_title_widget(Some(&sidebar_switcher));
+    sidebar_header.set_title_widget(Some(&adw::WindowTitle::new("Playlist", "")));
+    let close_sidebar_btn = gtk::Button::from_icon_name("window-close-symbolic");
+    close_sidebar_btn.add_css_class("flat");
+    close_sidebar_btn.add_css_class("circular");
+    close_sidebar_btn.set_tooltip_text(Some("Close Playlist"));
+    {
+        let sv = split_view.clone();
+        close_sidebar_btn.connect_clicked(move |_| sv.set_show_sidebar(false));
+    }
+    sidebar_header.pack_end(&close_sidebar_btn);
     sidebar_toolbar.add_top_bar(&sidebar_header);
+    sidebar_toolbar.add_bottom_bar(&sidebar_switcher_bar);
 
     let queue_list = gtk::ListBox::new();
     queue_list.add_css_class("boxed-list");
@@ -373,20 +384,13 @@ pub fn build_ui(app: &adw::Application) {
     sidebar_toolbar.set_content(Some(&sidebar_stack));
     split_view.set_sidebar(Some(&sidebar_toolbar));
 
-    // Main Amberol Player Canvas + HeaderBar
+    // Main Amberol Player Canvas + Flat Transparent HeaderBar + Bottom Action Bar
     let content_toolbar = adw::ToolbarView::new();
-    let content_header = adw::HeaderBar::new();
-    content_header.set_title_widget(Some(&adw::WindowTitle::new("Cadence Music", "")));
+    content_toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
+    content_toolbar.set_bottom_bar_style(adw::ToolbarStyle::Flat);
 
-    let sidebar_toggle = gtk::ToggleButton::new();
-    sidebar_toggle.set_icon_name("dock-left-symbolic");
-    sidebar_toggle.set_active(true);
-    sidebar_toggle.set_tooltip_text(Some("Toggle Playlist & Library"));
-    split_view
-        .bind_property("show-sidebar", &sidebar_toggle, "active")
-        .bidirectional()
-        .sync_create()
-        .build();
+    let content_header = adw::HeaderBar::new();
+    content_header.set_title_widget(Some(&gtk::Box::new(Orientation::Horizontal, 0)));
 
     let search_shortcut_btn = gtk::Button::from_icon_name("system-search-symbolic");
     search_shortcut_btn.set_tooltip_text(Some("Search Music"));
@@ -400,23 +404,10 @@ pub fn build_ui(app: &adw::Application) {
             entry.grab_focus();
         });
     }
-
-    content_header.pack_start(&sidebar_toggle);
     content_header.pack_start(&search_shortcut_btn);
 
-    let nectar_hdr_btn = gtk::Button::from_icon_name("network-wireless-symbolic");
-    nectar_hdr_btn.set_tooltip_text(Some("NectarCast v2 Continuity"));
-    {
-        let win = window.clone();
-        let ctrl = controller.clone();
-        let toasts = toast_overlay.clone();
-        nectar_hdr_btn.connect_clicked(move |_| {
-            show_nectar_dialog(&win, ctrl.clone(), toasts.clone());
-        });
-    }
-
-    let settings_btn = gtk::Button::from_icon_name("preferences-system-symbolic");
-    settings_btn.set_tooltip_text(Some("Settings (Ctrl+,)"));
+    let settings_btn = gtk::Button::from_icon_name("open-menu-symbolic");
+    settings_btn.set_tooltip_text(Some("Preferences & Accounts (Ctrl+,)"));
     {
         let win = window.clone();
         let ctrl = controller.clone();
@@ -427,7 +418,6 @@ pub fn build_ui(app: &adw::Application) {
         });
     }
     content_header.pack_end(&settings_btn);
-    content_header.pack_end(&nectar_hdr_btn);
     content_toolbar.add_top_bar(&content_header);
 
     let on_open_lyrics: Rc<dyn Fn()> = {
@@ -443,6 +433,8 @@ pub fn build_ui(app: &adw::Application) {
 
     let player_canvas = AmberolPlayerCanvas::new(
         window.clone(),
+        content_toolbar.clone().upcast::<gtk::Widget>(),
+        split_view.clone(),
         controller.clone(),
         audio.clone(),
         toast_overlay.clone(),
@@ -453,6 +445,7 @@ pub fn build_ui(app: &adw::Application) {
     );
 
     content_toolbar.set_content(Some(&player_canvas.root));
+    content_toolbar.add_bottom_bar(&player_canvas.bottom_bar);
     split_view.set_content(Some(&content_toolbar));
 
     toast_overlay.set_child(Some(&split_view));

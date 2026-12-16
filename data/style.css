@@ -1,40 +1,55 @@
-/* Amberol-inspired GNOME 51 / Libadwaita styling for Cadence Music */
+/* Amberol-faithful GNOME 51 / Libadwaita styling for Cadence Music */
 
 .amberol-canvas {
   background-color: var(--window-bg-color);
   background-image: radial-gradient(
-    circle at 50% 24%,
-    alpha(var(--accent-bg-color), 0.16) 0%,
-    transparent 68%
+    circle at 50% 22%,
+    alpha(var(--accent-bg-color), 0.22) 0%,
+    transparent 70%
   );
   transition: background-image 400ms ease, background-color 250ms ease;
 }
 
 .amberol-tint-terracotta {
-  background-image: radial-gradient(circle at 50% 24%, rgba(214, 96, 62, 0.22) 0%, transparent 68%);
+  background-image: radial-gradient(circle at 50% 22%, rgba(214, 96, 62, 0.28) 0%, transparent 72%);
 }
 
 .amberol-tint-midnight {
-  background-image: radial-gradient(circle at 50% 24%, rgba(72, 128, 224, 0.22) 0%, transparent 68%);
+  background-image: radial-gradient(circle at 50% 22%, rgba(72, 128, 224, 0.28) 0%, transparent 72%);
 }
 
 .amberol-tint-emerald {
-  background-image: radial-gradient(circle at 50% 24%, rgba(56, 178, 126, 0.22) 0%, transparent 68%);
+  background-image: radial-gradient(circle at 50% 22%, rgba(56, 178, 126, 0.28) 0%, transparent 72%);
 }
 
 .amberol-tint-violet {
-  background-image: radial-gradient(circle at 50% 24%, rgba(154, 102, 224, 0.22) 0%, transparent 68%);
+  background-image: radial-gradient(circle at 50% 22%, rgba(154, 102, 224, 0.28) 0%, transparent 72%);
 }
 
 .amberol-tint-amber {
-  background-image: radial-gradient(circle at 50% 24%, rgba(224, 160, 56, 0.22) 0%, transparent 68%);
+  background-image: radial-gradient(circle at 50% 22%, rgba(224, 160, 56, 0.28) 0%, transparent 72%);
 }
 
 .amberol-cover-frame {
-  border-radius: 18px;
+  border-radius: 16px;
   background-color: var(--card-bg-color);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
-  padding: 28px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.amberol-title {
+  font-weight: 800;
+  font-size: 1.35em;
+}
+
+.amberol-artist {
+  font-weight: 600;
+  font-size: 0.98em;
+  opacity: 0.85;
+}
+
+.amberol-album {
+  font-size: 0.86em;
+  opacity: 0.65;
 }
 
 .amberol-play-btn {
@@ -43,10 +58,24 @@
   border-radius: 9999px;
 }
 
+.amberol-transport-btn {
+  min-width: 42px;
+  min-height: 42px;
+  border-radius: 9999px;
+}
+
 .amberol-time-label {
   font-variant-numeric: tabular-nums;
-  font-size: 0.85em;
+  font-size: 0.82em;
   opacity: 0.78;
+}
+
+.amberol-volume-row {
+  margin-top: 2px;
+}
+
+.amberol-bottom-bar {
+  padding: 6px 10px 10px 10px;
 }
 
 .amberol-sidebar {
@@ -54,16 +83,16 @@
 }
 
 .cadence-badge {
-  font-size: 0.78em;
+  font-size: 0.75em;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 9999px;
-  background-color: alpha(var(--accent-bg-color), 0.2);
+  background-color: alpha(var(--accent-bg-color), 0.22);
   color: var(--accent-color);
 }
 
 .cadence-nectar-active {
-  background-color: alpha(var(--accent-bg-color), 0.18);
+  background-color: alpha(var(--accent-bg-color), 0.22);
   color: var(--accent-color);
   border-radius: 9999px;
 }
