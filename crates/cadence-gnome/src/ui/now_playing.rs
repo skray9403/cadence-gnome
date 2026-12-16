@@ -1,212 +1,207 @@
 use crate::audio::CadenceAudioEngine;
 use crate::state::AppController;
+use crate::ui::cover_picture::{
+    CoverPicture, CoverSize, amberol_recolor_css, extract_amberol_palette, fetch_cover_bytes,
+};
 use crate::ui::dsp_panel::build_dsp_panel;
+use crate::ui::marquee::Marquee;
 use crate::ui::nectar_sheet::build_nectar_panel;
-use cadence_core::{PlayerUiState, Track};
+use crate::ui::waveform_view::{WaveformView, musical_peaks_for_seed};
+use cadence_core::{PlayerUiState, RepeatMode, Track};
 use gtk4::prelude::*;
-use gtk4::{self as gtk, Orientation};
+use gtk4::{self as gtk, Orientation, gdk, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
+use std::cell::RefCell;
 use std::rc::Rc;
-
-const TINT_CLASSES: &[&str] = &[
-    "amberol-tint-terracotta",
-    "amberol-tint-midnight",
-    "amberol-tint-emerald",
-    "amberol-tint-violet",
-    "amberol-tint-amber",
-];
 
 #[derive(Clone)]
 pub struct AmberolPlayerCanvas {
     pub root: gtk::Box,
-    pub bottom_bar: gtk::CenterBox,
-    tint_target: gtk::Widget,
-    cover_icon: gtk::Image,
+    cover_stack: gtk::Stack,
+    cover_picture: CoverPicture,
+    cover_fallback_icon: gtk::Image,
     codec_badge: gtk::Label,
-    title_label: gtk::Label,
-    artist_label: gtk::Label,
-    album_label: gtk::Label,
+    waveform_view: WaveformView,
+    title_label: Marquee,
+    artist_label: Marquee,
+    album_label: Marquee,
     elapsed_label: gtk::Label,
     remaining_label: gtk::Label,
-    scrubber: gtk::Scale,
     play_btn: gtk::Button,
     shuffle_btn: gtk::ToggleButton,
     repeat_btn: gtk::Button,
-    nectar_btn: gtk::Button,
+    recolor_provider: gtk::CssProvider,
+    controller: AppController,
+    last_track_key: Rc<RefCell<String>>,
 }
 
 impl AmberolPlayerCanvas {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         window: adw::ApplicationWindow,
-        tint_target: gtk::Widget,
+        recolor_provider: gtk::CssProvider,
         split_view: adw::OverlaySplitView,
         controller: AppController,
         audio: Option<CadenceAudioEngine>,
         toast_overlay: adw::ToastOverlay,
+        primary_menu: gio::Menu,
         on_prev: Rc<dyn Fn()>,
         on_play_pause: Rc<dyn Fn()>,
         on_next: Rc<dyn Fn()>,
-        on_open_lyrics: Rc<dyn Fn()>,
     ) -> Self {
-        tint_target.add_css_class("amberol-canvas");
-
-        let root = gtk::Box::new(Orientation::Vertical, 0);
-        root.set_hexpand(true);
+        let root = gtk::Box::new(Orientation::Vertical, 6);
+        root.add_css_class("main-box");
+        root.set_valign(gtk::Align::Center);
+        root.set_halign(gtk::Align::Center);
         root.set_vexpand(true);
+        root.set_hexpand(true);
 
-        let clamp = adw::Clamp::builder()
-            .maximum_size(400)
-            .margin_top(4)
-            .margin_bottom(8)
-            .margin_start(20)
-            .margin_end(20)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
-
-        let main_col = gtk::Box::new(Orientation::Vertical, 14);
-        main_col.set_hexpand(true);
-        main_col.set_vexpand(true);
-
-        // 1. Dynamically scaling 1:1 square album cover art (grows on large windows, shrinks cleanly on compact windows)
-        let cover_clamp = adw::Clamp::builder()
-            .maximum_size(288)
-            .hexpand(true)
-            .vexpand(true)
-            .halign(gtk::Align::Fill)
-            .valign(gtk::Align::Fill)
-            .build();
-
-        let aspect = gtk::AspectFrame::builder()
-            .xalign(0.5)
-            .yalign(0.5)
-            .ratio(1.0)
-            .obey_child(false)
-            .hexpand(true)
-            .vexpand(true)
-            .build();
+        // 1. Upstream Amberol 192x192 SongCover (real CoverPicture + fallback card + lossless badge)
+        let cover_wrap = gtk::Box::new(Orientation::Vertical, 0);
+        cover_wrap.add_css_class("amberol-cover-wrap");
+        cover_wrap.set_halign(gtk::Align::Center);
 
         let art_overlay = gtk::Overlay::new();
-        art_overlay.set_hexpand(true);
-        art_overlay.set_vexpand(true);
+        art_overlay.set_halign(gtk::Align::Center);
 
-        let cover_frame = gtk::Box::new(Orientation::Vertical, 0);
-        cover_frame.add_css_class("amberol-cover-frame");
-        cover_frame.set_size_request(112, 112);
-        cover_frame.set_hexpand(true);
-        cover_frame.set_vexpand(true);
+        let cover_stack = gtk::Stack::new();
+        cover_stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+        cover_stack.set_transition_duration(220);
 
-        let cover_icon = gtk::Image::from_icon_name("audio-x-generic-symbolic");
-        cover_icon.set_pixel_size(84);
-        cover_icon.set_hexpand(true);
-        cover_icon.set_vexpand(true);
-        cover_icon.set_halign(gtk::Align::Center);
-        cover_icon.set_valign(gtk::Align::Center);
-        cover_frame.append(&cover_icon);
-        art_overlay.set_child(Some(&cover_frame));
+        let fallback_box = gtk::Box::new(Orientation::Vertical, 0);
+        fallback_box.add_css_class("amberol-cover-placeholder");
+        fallback_box.set_size_request(192, 192);
+        let cover_fallback_icon = gtk::Image::from_icon_name("audio-x-generic-symbolic");
+        cover_fallback_icon.set_pixel_size(96);
+        cover_fallback_icon.set_hexpand(true);
+        cover_fallback_icon.set_vexpand(true);
+        cover_fallback_icon.set_halign(gtk::Align::Center);
+        cover_fallback_icon.set_valign(gtk::Align::Center);
+        fallback_box.append(&cover_fallback_icon);
+
+        let cover_picture = CoverPicture::new(CoverSize::Large);
+        cover_picture.set_halign(gtk::Align::Center);
+        cover_picture.set_valign(gtk::Align::Center);
+
+        cover_stack.add_named(&fallback_box, Some("placeholder"));
+        cover_stack.add_named(&cover_picture, Some("cover"));
+        cover_stack.set_visible_child_name("placeholder");
+        art_overlay.set_child(Some(&cover_stack));
 
         let codec_badge = gtk::Label::new(None);
         codec_badge.add_css_class("cadence-badge");
         codec_badge.set_halign(gtk::Align::End);
         codec_badge.set_valign(gtk::Align::End);
-        codec_badge.set_margin_end(10);
-        codec_badge.set_margin_bottom(10);
+        codec_badge.set_margin_end(14);
+        codec_badge.set_margin_bottom(14);
         codec_badge.set_visible(false);
         art_overlay.add_overlay(&codec_badge);
 
-        aspect.set_child(Some(&art_overlay));
-        cover_clamp.set_child(Some(&aspect));
-        main_col.append(&cover_clamp);
+        cover_wrap.append(&art_overlay);
+        root.append(&cover_wrap);
 
-        // 2. Centered Track Metadata (Title / Artist / Album)
+        // 2. Upstream Amberol WaveformView (256x48) + Elapsed / Remaining Timestamps
+        let wave_col = gtk::Box::new(Orientation::Vertical, 2);
+        wave_col.set_width_request(256);
+        wave_col.set_halign(gtk::Align::Center);
+
+        let wave_holder = gtk::Box::new(Orientation::Horizontal, 0);
+        wave_holder.set_halign(gtk::Align::Center);
+
+        let waveform_view = WaveformView::new();
+        {
+            let eng = audio.clone();
+            let ctrl = controller.clone();
+            waveform_view.connect_local("position-changed", false, move |values| {
+                if let Ok(pos) = values[1].get::<f64>() {
+                    let dur = ctrl.ui_state.read().map(|s| s.duration_ms).unwrap_or(0);
+                    if dur > 0 {
+                        let target = (pos.clamp(0.0, 1.0) * dur as f64) as u64;
+                        if let Some(a) = &eng {
+                            a.seek_ms(target);
+                        }
+                    }
+                }
+                None
+            });
+        }
+        wave_holder.append(&waveform_view);
+        wave_col.append(&wave_holder);
+
+        let time_row = gtk::CenterBox::new();
+        time_row.set_width_request(256);
+        time_row.set_halign(gtk::Align::Center);
+
+        let elapsed_label = gtk::Label::new(Some("0:00"));
+        elapsed_label.add_css_class("caption");
+        elapsed_label.add_css_class("numeric");
+
+        let remaining_label = gtk::Label::new(Some("\u{200e}\u{2212}0:00"));
+        remaining_label.add_css_class("caption");
+        remaining_label.add_css_class("numeric");
+
+        time_row.set_start_widget(Some(&elapsed_label));
+        time_row.set_end_widget(Some(&remaining_label));
+        wave_col.append(&time_row);
+        root.append(&wave_col);
+
+        // 3. Upstream Amberol SongDetails with scrolling Marquee labels
         let meta_box = gtk::Box::new(Orientation::Vertical, 2);
-        meta_box.set_margin_top(2);
+        meta_box.add_css_class("amberol-song-details");
+        meta_box.set_halign(gtk::Align::Center);
 
-        let title_label = gtk::Label::new(Some("Not Playing"));
-        title_label.add_css_class("amberol-title");
-        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        title_label.set_halign(gtk::Align::Center);
+        let title_label = Marquee::new(22);
+        title_label.add_css_class("song-title");
+        title_label.set_text("Not Playing");
 
-        let artist_label = gtk::Label::new(Some("Open the playlist to play a track"));
-        artist_label.add_css_class("amberol-artist");
-        artist_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        artist_label.set_halign(gtk::Align::Center);
+        let artist_label = Marquee::new(28);
+        artist_label.add_css_class("song-artist");
+        artist_label.set_text("Open the playlist or Search to play");
 
-        let album_label = gtk::Label::new(None);
-        album_label.add_css_class("amberol-album");
-        album_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        album_label.set_halign(gtk::Align::Center);
+        let album_label = Marquee::new(30);
+        album_label.add_css_class("song-album");
         album_label.set_visible(false);
 
         meta_box.append(&title_label);
         meta_box.append(&artist_label);
         meta_box.append(&album_label);
-        main_col.append(&meta_box);
+        root.append(&meta_box);
 
-        // 3. Scrubber + Elapsed / Remaining Timestamps
-        let scrub_box = gtk::Box::new(Orientation::Vertical, 2);
-        let scrubber = gtk::Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.005);
-        scrubber.set_draw_value(false);
-        scrubber.set_hexpand(true);
-        {
-            let eng = audio.clone();
-            let ctrl = controller.clone();
-            scrubber.connect_change_value(move |_, _, val| {
-                let dur = ctrl.ui_state.read().map(|s| s.duration_ms).unwrap_or(0);
-                if dur > 0 {
-                    let target = (val.clamp(0.0, 1.0) * dur as f64) as u64;
-                    if let Some(a) = &eng {
-                        a.seek_ms(target);
-                    }
-                }
-                glib::Propagation::Proceed
-            });
-        }
+        // 4. Upstream Amberol PlaybackControl (256px wide block)
+        let playback_box = gtk::Box::new(Orientation::Vertical, 8);
+        playback_box.add_css_class("amberol-playback-control");
+        playback_box.set_width_request(256);
+        playback_box.set_halign(gtk::Align::Center);
 
-        let time_row = gtk::Box::new(Orientation::Horizontal, 0);
-        let elapsed_label = gtk::Label::new(Some("0:00"));
-        elapsed_label.add_css_class("amberol-time-label");
-        elapsed_label.set_halign(gtk::Align::Start);
-        elapsed_label.set_hexpand(true);
-
-        let remaining_label = gtk::Label::new(Some("-0:00"));
-        remaining_label.add_css_class("amberol-time-label");
-        remaining_label.set_halign(gtk::Align::End);
-
-        time_row.append(&elapsed_label);
-        time_row.append(&remaining_label);
-        scrub_box.append(&scrubber);
-        scrub_box.append(&time_row);
-        main_col.append(&scrub_box);
-
-        // 4. Amberol's 3-button Primary Transport Row (Prev — Play/Pause — Next)
-        let controls = gtk::Box::new(Orientation::Horizontal, 18);
+        // 4a. Primary 3-button transport row (Prev — Play/Pause — Next)
+        let controls = gtk::Box::new(Orientation::Horizontal, 24);
         controls.set_halign(gtk::Align::Center);
+        controls.set_hexpand(true);
 
         let prev_btn = gtk::Button::from_icon_name("media-skip-backward-symbolic");
-        prev_btn.add_css_class("flat");
-        prev_btn.add_css_class("amberol-transport-btn");
-        prev_btn.set_tooltip_text(Some("Previous"));
+        prev_btn.add_css_class("circular");
+        prev_btn.set_valign(gtk::Align::Center);
+        prev_btn.set_tooltip_text(Some("Play the Previous Song"));
         {
             let f = on_prev.clone();
             prev_btn.connect_clicked(move |_| f());
         }
 
         let play_btn = gtk::Button::from_icon_name("media-playback-start-symbolic");
-        play_btn.add_css_class("suggested-action");
-        play_btn.add_css_class("amberol-play-btn");
-        play_btn.set_tooltip_text(Some("Play / Pause"));
+        play_btn.add_css_class("circular");
+        play_btn.add_css_class("large");
+        play_btn.set_valign(gtk::Align::Center);
+        play_btn.set_tooltip_text(Some("Toggle Play"));
         {
             let f = on_play_pause.clone();
             play_btn.connect_clicked(move |_| f());
         }
 
         let next_btn = gtk::Button::from_icon_name("media-skip-forward-symbolic");
-        next_btn.add_css_class("flat");
-        next_btn.add_css_class("amberol-transport-btn");
-        next_btn.set_tooltip_text(Some("Next"));
+        next_btn.add_css_class("circular");
+        next_btn.set_valign(gtk::Align::Center);
+        next_btn.set_tooltip_text(Some("Play the Next Song"));
         {
             let f = on_next.clone();
             next_btn.connect_clicked(move |_| f());
@@ -215,21 +210,23 @@ impl AmberolPlayerCanvas {
         controls.append(&prev_btn);
         controls.append(&play_btn);
         controls.append(&next_btn);
-        main_col.append(&controls);
+        playback_box.append(&controls);
 
-        // 5. Amberol's inline horizontal Volume slider
-        let vol_row = gtk::Box::new(Orientation::Horizontal, 8);
+        // 4b. Upstream Amberol VolumeControl
+        let vol_row = gtk::Box::new(Orientation::Horizontal, 4);
         vol_row.add_css_class("amberol-volume-row");
         vol_row.set_hexpand(true);
 
         let mute_btn = gtk::Button::from_icon_name("audio-volume-low-symbolic");
         mute_btn.add_css_class("flat");
         mute_btn.add_css_class("circular");
+        mute_btn.set_valign(gtk::Align::Center);
         mute_btn.set_tooltip_text(Some("Mute / Unmute"));
 
         let vol_scale = gtk::Scale::with_range(Orientation::Horizontal, 0.0, 1.0, 0.02);
         vol_scale.set_draw_value(false);
         vol_scale.set_hexpand(true);
+        vol_scale.set_margin_end(6);
         vol_scale.set_value(1.0);
         {
             let eng = audio.clone();
@@ -258,52 +255,37 @@ impl AmberolPlayerCanvas {
         }
 
         let vol_high = gtk::Image::from_icon_name("audio-volume-high-symbolic");
-        vol_high.add_css_class("dim-label");
+        vol_high.set_margin_end(10);
 
         vol_row.append(&mute_btn);
         vol_row.append(&vol_scale);
         vol_row.append(&vol_high);
-        main_col.append(&vol_row);
+        playback_box.append(&vol_row);
 
-        clamp.set_child(Some(&main_col));
-        root.append(&clamp);
+        // 4c. Upstream Amberol Bottom Control Strip:
+        // Start: [Playlist Toggle, Shuffle] | End: [Repeat, Primary Menu (Up)]
+        let bottom_strip = gtk::CenterBox::new();
 
-        // 6. Amberol Bottom Action Bar (Playlist/Lyrics on left; Shuffle/Repeat/DSP/NectarCast on right)
-        let bottom_bar = gtk::CenterBox::new();
-        bottom_bar.add_css_class("amberol-bottom-bar");
+        let start_box = gtk::Box::new(Orientation::Horizontal, 12);
+        start_box.set_halign(gtk::Align::Start);
+        start_box.set_margin_end(18);
 
-        let left_actions = gtk::Box::new(Orientation::Horizontal, 4);
-        let playlist_toggle = gtk::ToggleButton::new();
-        playlist_toggle.set_icon_name("view-list-symbolic");
-        playlist_toggle.add_css_class("flat");
-        playlist_toggle.add_css_class("circular");
-        playlist_toggle.set_tooltip_text(Some("Toggle Playlist & Library"));
+        let playlist_btn = gtk::ToggleButton::new();
+        playlist_btn.set_icon_name("view-list-symbolic");
+        playlist_btn.add_css_class("circular");
+        playlist_btn.set_valign(gtk::Align::Center);
+        playlist_btn.set_tooltip_text(Some("Toggle Playlist & Library"));
         split_view
-            .bind_property("show-sidebar", &playlist_toggle, "active")
+            .bind_property("show-sidebar", &playlist_btn, "active")
             .bidirectional()
             .sync_create()
             .build();
 
-        let lyrics_btn = gtk::Button::from_icon_name("format-justify-left-symbolic");
-        lyrics_btn.add_css_class("flat");
-        lyrics_btn.add_css_class("circular");
-        lyrics_btn.set_tooltip_text(Some("Synced Lyrics"));
-        {
-            let f = on_open_lyrics.clone();
-            lyrics_btn.connect_clicked(move |_| f());
-        }
-
-        left_actions.append(&playlist_toggle);
-        left_actions.append(&lyrics_btn);
-        bottom_bar.set_start_widget(Some(&left_actions));
-
-        let right_actions = gtk::Box::new(Orientation::Horizontal, 4);
-
         let shuffle_btn = gtk::ToggleButton::new();
         shuffle_btn.set_icon_name("media-playlist-shuffle-symbolic");
-        shuffle_btn.add_css_class("flat");
         shuffle_btn.add_css_class("circular");
-        shuffle_btn.set_tooltip_text(Some("Shuffle"));
+        shuffle_btn.set_valign(gtk::Align::Center);
+        shuffle_btn.set_tooltip_text(Some("Shuffle the Playlist"));
         {
             let ctrl = controller.clone();
             shuffle_btn.connect_toggled(move |_| {
@@ -311,96 +293,121 @@ impl AmberolPlayerCanvas {
             });
         }
 
-        let repeat_btn = gtk::Button::from_icon_name("media-playlist-repeat-symbolic");
-        repeat_btn.add_css_class("flat");
+        start_box.append(&playlist_btn);
+        start_box.append(&shuffle_btn);
+        bottom_strip.set_start_widget(Some(&start_box));
+
+        let end_box = gtk::Box::new(Orientation::Horizontal, 12);
+        end_box.set_halign(gtk::Align::End);
+        end_box.set_margin_start(18);
+
+        let repeat_btn = gtk::Button::from_icon_name("media-playlist-consecutive-symbolic");
         repeat_btn.add_css_class("circular");
-        repeat_btn.set_tooltip_text(Some("Repeat: Off"));
+        repeat_btn.set_valign(gtk::Align::Center);
+        repeat_btn.set_tooltip_text(Some("Enable Repeat"));
         {
             let ctrl = controller.clone();
             repeat_btn.connect_clicked(move |b| {
                 let mode = ctrl.cycle_repeat();
                 b.set_tooltip_text(Some(mode.label()));
+                b.set_icon_name(repeat_icon_name(mode));
             });
         }
 
-        let dsp_btn = gtk::Button::from_icon_name("multimedia-equalizer-symbolic");
-        dsp_btn.add_css_class("flat");
-        dsp_btn.add_css_class("circular");
-        dsp_btn.set_tooltip_text(Some("64-bit DSP & AutoEQ"));
-        {
-            let win = window.clone();
-            let ctrl = controller.clone();
-            let eng = audio.clone();
-            let toasts = toast_overlay.clone();
-            dsp_btn.connect_clicked(move |_| {
-                show_dsp_dialog(&win, ctrl.clone(), eng.clone(), toasts.clone());
-            });
-        }
+        let menu_btn = gtk::MenuButton::builder()
+            .menu_model(&primary_menu)
+            .icon_name("open-menu-symbolic")
+            .primary(true)
+            .halign(gtk::Align::End)
+            .valign(gtk::Align::Center)
+            .tooltip_text("Main Menu (DSP, NectarCast, Lyrics, Settings)")
+            .direction(gtk::ArrowType::Up)
+            .build();
+        menu_btn.add_css_class("circular");
 
-        let nectar_btn = gtk::Button::from_icon_name("network-wireless-symbolic");
-        nectar_btn.add_css_class("flat");
-        nectar_btn.add_css_class("circular");
-        nectar_btn.set_tooltip_text(Some("NectarCast v2 Continuity"));
-        {
-            let win = window.clone();
-            let ctrl = controller.clone();
-            let toasts = toast_overlay.clone();
-            nectar_btn.connect_clicked(move |_| {
-                show_nectar_dialog(&win, ctrl.clone(), toasts.clone());
-            });
-        }
+        end_box.append(&repeat_btn);
+        end_box.append(&menu_btn);
+        bottom_strip.set_end_widget(Some(&end_box));
 
-        right_actions.append(&shuffle_btn);
-        right_actions.append(&repeat_btn);
-        right_actions.append(&dsp_btn);
-        right_actions.append(&nectar_btn);
-        bottom_bar.set_end_widget(Some(&right_actions));
+        playback_box.append(&bottom_strip);
+        root.append(&playback_box);
+
+        // Silence unused parameter warning when dialogs are launched from menu actions
+        let _ = (&window, &toast_overlay);
 
         Self {
             root,
-            bottom_bar,
-            tint_target,
-            cover_icon,
+            cover_stack,
+            cover_picture,
+            cover_fallback_icon,
             codec_badge,
+            waveform_view,
             title_label,
             artist_label,
             album_label,
             elapsed_label,
             remaining_label,
-            scrubber,
             play_btn,
             shuffle_btn,
             repeat_btn,
-            nectar_btn,
+            recolor_provider,
+            controller,
+            last_track_key: Rc::new(RefCell::new(String::new())),
         }
     }
 
-    pub fn update(&self, state: &PlayerUiState, nectar_peer_count: usize) {
+    pub fn update(&self, state: &PlayerUiState, _nectar_peer_count: usize) {
         if let Some(t) = state.current_track.as_ref() {
-            self.title_label.set_text(&t.title);
-            self.artist_label.set_text(&t.artist);
-            if !t.album.is_empty() {
-                self.album_label.set_text(&t.album);
-                self.album_label.set_visible(true);
-            } else {
-                self.album_label.set_visible(false);
+            let track_key = format!(
+                "{}|{}|{}|{}",
+                t.id,
+                t.title,
+                t.content_uri.as_deref().unwrap_or(""),
+                t.art_uri.as_deref().unwrap_or("")
+            );
+            let track_changed = *self.last_track_key.borrow() != track_key;
+
+            if track_changed {
+                *self.last_track_key.borrow_mut() = track_key;
+                self.title_label.set_text(&t.title);
+                self.artist_label.set_text(&t.artist);
+                if !t.album.is_empty() {
+                    self.album_label.set_text(&t.album);
+                    self.album_label.set_visible(true);
+                } else {
+                    self.album_label.set_visible(false);
+                }
+                self.cover_fallback_icon.set_icon_name(if t.is_lossless {
+                    Some("media-optical-symbolic")
+                } else {
+                    Some("audio-x-generic-symbolic")
+                });
+                self.cover_stack.set_visible_child_name("placeholder");
+                self.apply_fallback_palette(&t.palette_key);
+
+                // Animate Amberol waveform for this track
+                let seed = format!("{}-{}-{}", t.title, t.artist, t.album);
+                self.waveform_view
+                    .set_peaks(Some(musical_peaks_for_seed(&seed)));
+
+                // Asynchronously load real cover art (local embedded tag or remote art_uri)
+                // and run Amberol color-thief dynamic window recoloring
+                self.load_cover_and_recolor(t.content_uri.clone(), t.art_uri.clone());
             }
+
             self.codec_badge.set_text(&t.codec_label);
             self.codec_badge.set_visible(!t.codec_label.is_empty());
-            self.cover_icon.set_icon_name(if t.is_lossless {
-                Some("media-optical-symbolic")
-            } else {
-                Some("audio-x-generic-symbolic")
-            });
-            self.apply_palette_tint(&t.palette_key);
-        } else {
+        } else if !self.last_track_key.borrow().is_empty() {
+            self.last_track_key.borrow_mut().clear();
             self.title_label.set_text("Not Playing");
             self.artist_label
-                .set_text("Open the playlist to play a track");
+                .set_text("Open the playlist or Search to play");
             self.album_label.set_visible(false);
             self.codec_badge.set_visible(false);
-            self.cover_icon.set_icon_name(Some("audio-x-generic-symbolic"));
-            self.apply_palette_tint("");
+            self.cover_picture.set_cover(None);
+            self.cover_stack.set_visible_child_name("placeholder");
+            self.waveform_view.set_peaks(None);
+            self.apply_fallback_palette("");
         }
 
         self.play_btn.set_icon_name(if state.is_playing {
@@ -408,47 +415,71 @@ impl AmberolPlayerCanvas {
         } else {
             "media-playback-start-symbolic"
         });
-        self.scrubber.set_value(state.progress() as f64);
+        self.waveform_view.set_position(state.progress() as f64);
         self.elapsed_label
             .set_text(&format_mm_ss(state.position_ms));
         let remaining_ms = state.duration_ms.saturating_sub(state.position_ms);
         self.remaining_label
-            .set_text(&format!("-{}", format_mm_ss(remaining_ms)));
+            .set_text(&format!("\u{200e}\u{2212}{}", format_mm_ss(remaining_ms)));
 
         if self.shuffle_btn.is_active() != state.is_shuffle_enabled {
             self.shuffle_btn.set_active(state.is_shuffle_enabled);
         }
         self.repeat_btn
             .set_tooltip_text(Some(state.repeat_mode.label()));
-
-        if nectar_peer_count > 0 {
-            self.nectar_btn.add_css_class("cadence-nectar-active");
-            self.nectar_btn.set_tooltip_text(Some(&format!(
-                "NectarCast v2 ({nectar_peer_count} device{} nearby)",
-                if nectar_peer_count == 1 { "" } else { "s" }
-            )));
-        } else {
-            self.nectar_btn.remove_css_class("cadence-nectar-active");
-            self.nectar_btn
-                .set_tooltip_text(Some("NectarCast v2 Continuity"));
-        }
+        self.repeat_btn
+            .set_icon_name(repeat_icon_name(state.repeat_mode));
     }
 
-    fn apply_palette_tint(&self, palette_key: &str) {
-        for cls in TINT_CLASSES {
-            self.tint_target.remove_css_class(cls);
-        }
-        let cls = match palette_key {
-            "terracotta" | "warm" | "coral" => Some("amberol-tint-terracotta"),
-            "midnight" | "ocean" | "cobalt" => Some("amberol-tint-midnight"),
-            "emerald" | "forest" | "mint" => Some("amberol-tint-emerald"),
-            "violet" | "plum" | "amethyst" => Some("amberol-tint-violet"),
-            "amber" | "gold" | "ochre" => Some("amberol-tint-amber"),
-            _ => None,
+    fn load_cover_and_recolor(&self, content_uri: Option<String>, art_uri: Option<String>) {
+        let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+        self.controller.runtime.spawn(async move {
+            let bytes = fetch_cover_bytes(content_uri, art_uri).await;
+            let _ = tx.send(bytes);
+        });
+
+        let cover_picture = self.cover_picture.clone();
+        let cover_stack = self.cover_stack.clone();
+        let recolor_provider = self.recolor_provider.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(60), move || {
+            match rx.try_recv() {
+                Ok(Some(bytes)) => {
+                    let gbytes = glib::Bytes::from_owned(bytes);
+                    if let Ok(texture) = gdk::Texture::from_bytes(&gbytes) {
+                        cover_picture.set_cover(Some(&texture));
+                        cover_stack.set_visible_child_name("cover");
+                        if let Some(palette) = extract_amberol_palette(&texture) {
+                            recolor_provider.load_from_string(&amberol_recolor_css(palette));
+                        }
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(None) => glib::ControlFlow::Break,
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(_) => glib::ControlFlow::Break,
+            }
+        });
+    }
+
+    fn apply_fallback_palette(&self, palette_key: &str) {
+        let colors = match palette_key {
+            "terracotta" | "warm" | "coral" => [(214, 96, 62), (186, 68, 52), (235, 134, 86)],
+            "midnight" | "ocean" | "cobalt" => [(53, 132, 228), (28, 113, 216), (98, 160, 234)],
+            "emerald" | "forest" | "mint" => [(46, 194, 126), (38, 162, 105), (87, 227, 137)],
+            "violet" | "plum" | "amethyst" => [(145, 65, 172), (129, 61, 156), (192, 97, 203)],
+            "amber" | "gold" | "ochre" => [(229, 165, 10), (230, 97, 0), (246, 211, 45)],
+            _ => [(53, 132, 228), (98, 160, 234), (28, 113, 216)],
         };
-        if let Some(c) = cls {
-            self.tint_target.add_css_class(c);
-        }
+        self.recolor_provider
+            .load_from_string(&amberol_recolor_css(colors));
+    }
+}
+
+fn repeat_icon_name(mode: RepeatMode) -> &'static str {
+    match mode {
+        RepeatMode::Off => "media-playlist-consecutive-symbolic",
+        RepeatMode::All => "media-playlist-repeat-symbolic",
+        RepeatMode::One => "media-playlist-repeat-song-symbolic",
     }
 }
 

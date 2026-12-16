@@ -3,14 +3,14 @@ use crate::mpris::{MprisCommand, MprisSnapshot, start_mpris_service};
 use crate::state::AppController;
 use crate::ui::albums_view::AlbumsView;
 use crate::ui::library_view::LibraryView;
-use crate::ui::now_playing::AmberolPlayerCanvas;
+use crate::ui::now_playing::{AmberolPlayerCanvas, show_dsp_dialog, show_nectar_dialog};
 use crate::ui::preferences_dialog::{apply_theme_mode, show_preferences_dialog};
 use crate::ui::search_view::SearchView;
 use cadence_core::Track;
 use cadence_lyrics::LyricsRepository;
 use cadence_nectar::NectarEvent;
 use gtk4::prelude::*;
-use gtk4::{self as gtk, Orientation, gdk};
+use gtk4::{self as gtk, Orientation, gdk, gio, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::cell::RefCell;
@@ -20,19 +20,26 @@ use tokio::sync::mpsc;
 
 pub fn build_ui(app: &adw::Application) {
     load_css();
+    let recolor_provider = create_recolor_provider();
 
     let controller = AppController::new();
-    let initial_dsp = controller.dsp_config.read().map(|c| c.clone()).unwrap_or_default();
+    let initial_dsp = controller
+        .dsp_config
+        .read()
+        .map(|c| c.clone())
+        .unwrap_or_default();
     let audio = CadenceAudioEngine::new(initial_dsp).ok();
 
+    // Upstream Amberol window geometry & `.main-window` recoloring class
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("Cadence Music")
-        .default_width(400)
+        .title("Cadence")
+        .default_width(380)
         .default_height(660)
-        .width_request(340)
-        .height_request(440)
+        .width_request(360)
+        .height_request(620)
         .build();
+    window.add_css_class("main-window");
 
     let prefs = controller.prefs_repo.load();
     apply_theme_mode(prefs.theme_mode, &window);
@@ -40,15 +47,13 @@ pub fn build_ui(app: &adw::Application) {
     let toast_overlay = adw::ToastOverlay::new();
     let split_view = adw::OverlaySplitView::builder()
         .show_sidebar(false)
-        .sidebar_position(gtk::PackType::End)
-        .min_sidebar_width(280.0)
-        .max_sidebar_width(360.0)
-        .sidebar_width_fraction(0.42)
+        .max_sidebar_width(330.0)
+        .sidebar_width_fraction(0.4)
         .build();
 
     let bp_cond = adw::BreakpointCondition::new_length(
         adw::BreakpointConditionLengthType::MaxWidth,
-        720.0,
+        560.0,
         adw::LengthUnit::Px,
     );
     let breakpoint = adw::Breakpoint::new(bp_cond);
@@ -84,7 +89,7 @@ pub fn build_ui(app: &adw::Application) {
         });
     }
 
-    // Sidebar stack (Queue / Library / Albums / Search / Lyrics)
+    // Sidebar stack (Queue / Library / Albums / Search / Lyrics) styled with Amberol mesh
     let sidebar_toolbar = adw::ToolbarView::new();
     sidebar_toolbar.add_css_class("amberol-sidebar");
 
@@ -310,9 +315,11 @@ pub fn build_ui(app: &adw::Application) {
     refresh_queue(play_track_fn.clone());
 
     // Build Library, Albums, Search sidebar pages
-    let library_view = LibraryView::new(controller.clone(), toast_overlay.clone(), play_track_fn.clone());
+    let library_view =
+        LibraryView::new(controller.clone(), toast_overlay.clone(), play_track_fn.clone());
     let albums_view = AlbumsView::new(controller.clone(), play_track_fn.clone());
-    let search_view = SearchView::new(controller.clone(), toast_overlay.clone(), play_track_fn.clone());
+    let search_view =
+        SearchView::new(controller.clone(), toast_overlay.clone(), play_track_fn.clone());
 
     // Build Lyrics sidebar page
     let lyrics_page = gtk::Box::new(Orientation::Vertical, 10);
@@ -384,72 +391,48 @@ pub fn build_ui(app: &adw::Application) {
     sidebar_toolbar.set_content(Some(&sidebar_stack));
     split_view.set_sidebar(Some(&sidebar_toolbar));
 
-    // Main Amberol Player Canvas + Flat Transparent HeaderBar + Bottom Action Bar
+    // Register Amberol primary menu actions wired to Cadence backend dialogs & views
+    let primary_menu = build_primary_menu();
+    register_window_actions(
+        &window,
+        &split_view,
+        &sidebar_stack,
+        &search_view,
+        &library_view,
+        &albums_view,
+        &controller,
+        &audio,
+        &toast_overlay,
+        &refresh_lyrics,
+    );
+
+    // Main Amberol Player Canvas + Clean Flat HeaderBar (exact Amberol window.blp)
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.set_top_bar_style(adw::ToolbarStyle::Flat);
-    content_toolbar.set_bottom_bar_style(adw::ToolbarStyle::Flat);
 
-    let content_header = adw::HeaderBar::new();
-    content_header.set_title_widget(Some(&gtk::Box::new(Orientation::Horizontal, 0)));
-
-    let search_shortcut_btn = gtk::Button::from_icon_name("system-search-symbolic");
-    search_shortcut_btn.set_tooltip_text(Some("Search Music"));
-    {
-        let sv = split_view.clone();
-        let st = sidebar_stack.clone();
-        let entry = search_view.entry.clone();
-        search_shortcut_btn.connect_clicked(move |_| {
-            sv.set_show_sidebar(true);
-            st.set_visible_child_name("search");
-            entry.grab_focus();
-        });
-    }
-    content_header.pack_start(&search_shortcut_btn);
-
-    let settings_btn = gtk::Button::from_icon_name("open-menu-symbolic");
-    settings_btn.set_tooltip_text(Some("Preferences & Accounts (Ctrl+,)"));
-    {
-        let win = window.clone();
-        let ctrl = controller.clone();
-        let eng = audio.clone();
-        let toasts = toast_overlay.clone();
-        settings_btn.connect_clicked(move |_| {
-            show_preferences_dialog(&win, ctrl.clone(), eng.clone(), toasts.clone());
-        });
-    }
-    content_header.pack_end(&settings_btn);
+    let content_header = adw::HeaderBar::builder().show_title(false).build();
     content_toolbar.add_top_bar(&content_header);
-
-    let on_open_lyrics: Rc<dyn Fn()> = {
-        let sv = split_view.clone();
-        let st = sidebar_stack.clone();
-        let rl = refresh_lyrics.clone();
-        Rc::new(move || {
-            rl();
-            sv.set_show_sidebar(true);
-            st.set_visible_child_name("lyrics");
-        })
-    };
 
     let player_canvas = AmberolPlayerCanvas::new(
         window.clone(),
-        content_toolbar.clone().upcast::<gtk::Widget>(),
+        recolor_provider,
         split_view.clone(),
         controller.clone(),
         audio.clone(),
         toast_overlay.clone(),
+        primary_menu,
         on_prev.clone(),
         on_play_pause.clone(),
         on_next.clone(),
-        on_open_lyrics,
     );
 
     content_toolbar.set_content(Some(&player_canvas.root));
-    content_toolbar.add_bottom_bar(&player_canvas.bottom_bar);
     split_view.set_content(Some(&content_toolbar));
 
     toast_overlay.set_child(Some(&split_view));
-    window.set_content(Some(&toast_overlay));
+    let win_handle = gtk::WindowHandle::new();
+    win_handle.set_child(Some(&toast_overlay));
+    window.set_content(Some(&win_handle));
 
     // Periodic 250ms UI tick: sync playback progress, MPRIS2 commands, and NectarCast v2 events
     {
@@ -577,6 +560,129 @@ pub fn build_ui(app: &adw::Application) {
     window.present();
 }
 
+fn build_primary_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+
+    let nav_section = gio::Menu::new();
+    nav_section.append(Some("_Search Music"), Some("win.open-search"));
+    nav_section.append(Some("Synced _Lyrics"), Some("win.open-lyrics"));
+    nav_section.append(Some("_Rescan Library"), Some("win.rescan-library"));
+    menu.append_section(None, &nav_section);
+
+    let audio_section = gio::Menu::new();
+    audio_section.append(Some("64-bit _DSP & AutoEQ"), Some("win.open-dsp"));
+    audio_section.append(Some("_NectarCast v2 Continuity"), Some("win.open-nectar"));
+    menu.append_section(None, &audio_section);
+
+    let app_section = gio::Menu::new();
+    app_section.append(Some("_Preferences & Accounts"), Some("win.open-preferences"));
+    app_section.append(Some("_Quit"), Some("win.quit"));
+    menu.append_section(None, &app_section);
+
+    menu
+}
+
+#[allow(clippy::too_many_arguments)]
+fn register_window_actions(
+    window: &adw::ApplicationWindow,
+    split_view: &adw::OverlaySplitView,
+    sidebar_stack: &adw::ViewStack,
+    search_view: &SearchView,
+    library_view: &LibraryView,
+    albums_view: &AlbumsView,
+    controller: &AppController,
+    audio: &Option<CadenceAudioEngine>,
+    toast_overlay: &adw::ToastOverlay,
+    refresh_lyrics: &Rc<dyn Fn()>,
+) {
+    let search_act = gio::SimpleAction::new("open-search", None);
+    {
+        let sv = split_view.clone();
+        let st = sidebar_stack.clone();
+        let entry = search_view.entry.clone();
+        search_act.connect_activate(move |_, _| {
+            sv.set_show_sidebar(true);
+            st.set_visible_child_name("search");
+            entry.grab_focus();
+        });
+    }
+    window.add_action(&search_act);
+
+    let lyrics_act = gio::SimpleAction::new("open-lyrics", None);
+    {
+        let sv = split_view.clone();
+        let st = sidebar_stack.clone();
+        let rl = refresh_lyrics.clone();
+        lyrics_act.connect_activate(move |_, _| {
+            rl();
+            sv.set_show_sidebar(true);
+            st.set_visible_child_name("lyrics");
+        });
+    }
+    window.add_action(&lyrics_act);
+
+    let rescan_act = gio::SimpleAction::new("rescan-library", None);
+    {
+        let ctrl = controller.clone();
+        let lv = library_view.clone();
+        let av = albums_view.clone();
+        let toasts = toast_overlay.clone();
+        rescan_act.connect_activate(move |_, _| {
+            let (tracks, albums) = ctrl.scan_local_library();
+            lv.refresh();
+            av.refresh();
+            toasts.add_toast(adw::Toast::new(&format!(
+                "Scanned {tracks} tracks across {albums} albums"
+            )));
+        });
+    }
+    window.add_action(&rescan_act);
+
+    let dsp_act = gio::SimpleAction::new("open-dsp", None);
+    {
+        let win = window.clone();
+        let ctrl = controller.clone();
+        let eng = audio.clone();
+        let toasts = toast_overlay.clone();
+        dsp_act.connect_activate(move |_, _| {
+            show_dsp_dialog(&win, ctrl.clone(), eng.clone(), toasts.clone());
+        });
+    }
+    window.add_action(&dsp_act);
+
+    let nectar_act = gio::SimpleAction::new("open-nectar", None);
+    {
+        let win = window.clone();
+        let ctrl = controller.clone();
+        let toasts = toast_overlay.clone();
+        nectar_act.connect_activate(move |_, _| {
+            show_nectar_dialog(&win, ctrl.clone(), toasts.clone());
+        });
+    }
+    window.add_action(&nectar_act);
+
+    let prefs_act = gio::SimpleAction::new("open-preferences", None);
+    {
+        let win = window.clone();
+        let ctrl = controller.clone();
+        let eng = audio.clone();
+        let toasts = toast_overlay.clone();
+        prefs_act.connect_activate(move |_, _| {
+            show_preferences_dialog(&win, ctrl.clone(), eng.clone(), toasts.clone());
+        });
+    }
+    window.add_action(&prefs_act);
+
+    let quit_act = gio::SimpleAction::new("quit", None);
+    {
+        let win = window.clone();
+        quit_act.connect_activate(move |_, _| {
+            win.close();
+        });
+    }
+    window.add_action(&quit_act);
+}
+
 fn load_css() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(include_str!("../../../../data/style.css"));
@@ -587,4 +693,16 @@ fn load_css() {
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
     }
+}
+
+fn create_recolor_provider() -> gtk::CssProvider {
+    let provider = gtk::CssProvider::new();
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+        );
+    }
+    provider
 }

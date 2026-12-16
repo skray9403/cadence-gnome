@@ -1,94 +1,141 @@
-/* Amberol-faithful GNOME 51 / Libadwaita styling for Cadence Music */
+/* Upstream Amberol GTK4 / Libadwaita stylesheet adapted for Cadence Music */
 
-.amberol-canvas {
-  background-color: var(--window-bg-color);
-  background-image: radial-gradient(
-    circle at 50% 22%,
-    alpha(var(--accent-bg-color), 0.22) 0%,
-    transparent 70%
-  );
-  transition: background-image 400ms ease, background-color 250ms ease;
+button.large {
+  min-width: 48px;
+  min-height: 48px;
 }
 
-.amberol-tint-terracotta {
-  background-image: radial-gradient(circle at 50% 22%, rgba(214, 96, 62, 0.28) 0%, transparent 72%);
+.main-box {
+  padding: 6px;
+  margin-left: 12px;
+  margin-right: 12px;
 }
 
-.amberol-tint-midnight {
-  background-image: radial-gradient(circle at 50% 22%, rgba(72, 128, 224, 0.28) 0%, transparent 72%);
+.amberol-cover-wrap {
+  padding-bottom: 18px;
 }
 
-.amberol-tint-emerald {
-  background-image: radial-gradient(circle at 50% 22%, rgba(56, 178, 126, 0.28) 0%, transparent 72%);
+picture.cover,
+.amberol-cover-placeholder {
+  box-shadow: 0px 1px 6px rgba(0, 0, 0, 0.3),
+              0px 2px 12px rgba(0, 0, 0, 0.15),
+              0px 6px 32px rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  margin: 6px;
 }
 
-.amberol-tint-violet {
-  background-image: radial-gradient(circle at 50% 22%, rgba(154, 102, 224, 0.28) 0%, transparent 72%);
-}
-
-.amberol-tint-amber {
-  background-image: radial-gradient(circle at 50% 22%, rgba(224, 160, 56, 0.28) 0%, transparent 72%);
-}
-
-.amberol-cover-frame {
-  border-radius: 16px;
+.amberol-cover-placeholder {
   background-color: var(--card-bg-color);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
 }
 
-.amberol-title {
+.main-window picture.cover {
+  background: linear-gradient(to bottom, var(--background-color-0), var(--background-color-1));
+}
+
+.amberol-song-details {
+  padding-top: 10px;
+  padding-bottom: 18px;
+}
+
+.amberol-song-details label.song-title {
+  font-size: 15pt;
   font-weight: 800;
-  font-size: 1.35em;
+  padding-left: 12px;
+  padding-right: 12px;
 }
 
-.amberol-artist {
+.amberol-song-details label.song-artist {
   font-weight: 600;
-  font-size: 0.98em;
-  opacity: 0.85;
+  opacity: 0.88;
 }
 
-.amberol-album {
-  font-size: 0.86em;
-  opacity: 0.65;
+.amberol-song-details label.song-album {
+  font-size: 0.9em;
+  opacity: 0.68;
 }
 
-.amberol-play-btn {
-  min-width: 56px;
-  min-height: 56px;
-  border-radius: 9999px;
+.amberol-song-details label.song-title,
+.amberol-song-details label.song-artist,
+.amberol-song-details label.song-album {
+  min-height: 1.5em;
 }
 
-.amberol-transport-btn {
-  min-width: 42px;
-  min-height: 42px;
-  border-radius: 9999px;
+waveformview {
+  padding-bottom: 6px;
 }
 
-.amberol-time-label {
-  font-variant-numeric: tabular-nums;
-  font-size: 0.82em;
-  opacity: 0.78;
+.amberol-playback-control {
+  padding-bottom: 12px;
 }
 
-.amberol-volume-row {
-  margin-top: 2px;
+.main-window {
+  --background-color-0: #3584e4;
+  --background-color-1: #62a0ea;
+  --background-color-2: #1c71d8;
+
+  --sidebar-bg-color: rgb(0 0 0 / 6%);
+  --sidebar-backdrop-color: rgb(0 0 0 / 3%);
+  --sidebar-shade-color: rgb(0 0 0 / 10%);
+  --sidebar-border-color: rgb(0 0 0 / 10%);
+
+  --accent-bg-color: rgb(0 0 0 / 75%);
+  --accent-fg-color: white;
+  --accent-color: oklab(from var(--accent-bg-color) var(--standalone-color-oklab));
+
+  --scrollbar-outline-color: rgb(255 255 255 / 25%);
+
+  background: linear-gradient(127deg, color-mix(in srgb, var(--background-color-0) 55%, transparent), color-mix(in srgb, var(--background-color-0) 0%, transparent) 70.71%),
+              linear-gradient(217deg, color-mix(in srgb, var(--background-color-1) 55%, transparent), color-mix(in srgb, var(--background-color-1) 0%, transparent) 70.71%),
+              linear-gradient(336deg, color-mix(in srgb, var(--background-color-2) 55%, transparent), color-mix(in srgb, var(--background-color-2) 0%, transparent) 70.71%);
+  transition-property: background;
+  transition-duration: 250ms;
+  transition-timing-function: ease;
 }
 
-.amberol-bottom-bar {
-  padding: 6px 10px 10px 10px;
+.main-window .amberol-sidebar {
+  background: linear-gradient(127deg, color-mix(in srgb, var(--background-color-0) 55%, transparent), color-mix(in srgb, var(--background-color-0) 0%, transparent) 70.71%),
+              linear-gradient(217deg, color-mix(in srgb, var(--background-color-1) 55%, transparent), color-mix(in srgb, var(--background-color-1) 0%, transparent) 70.71%),
+              linear-gradient(336deg, color-mix(in srgb, var(--background-color-2) 55%, transparent), color-mix(in srgb, var(--background-color-2) 0%, transparent) 70.71%),
+              var(--window-bg-color);
+  transition-property: background;
+  transition-duration: 250ms;
+  transition-timing-function: ease;
 }
 
-.amberol-sidebar {
-  background-color: var(--sidebar-bg-color);
+.main-window .amberol-volume-row > scale trough highlight {
+  background: color-mix(in srgb, var(--accent-bg-color) 55%, transparent);
+}
+
+.amberol-volume-row > scale trough highlight {
+  min-height: 12px;
+  min-width: 12px;
+}
+
+.amberol-volume-row > scale trough slider {
+  opacity: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .main-window {
+    --sidebar-bg-color: rgb(255 255 255 / 5.5%);
+    --sidebar-backdrop-color: rgb(255 255 255 / 2.75%);
+    --sidebar-shade-color: rgb(0 0 0 / 20%);
+    --sidebar-border-color: rgb(0 0 0 / 28%);
+
+    --accent-bg-color: rgb(255 255 255 / 75%);
+    --accent-fg-color: rgb(0 0 0 / 75%);
+
+    --scrollbar-outline-color: rgb(0 0 0 / 25%);
+  }
 }
 
 .cadence-badge {
-  font-size: 0.75em;
+  font-size: 0.72em;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 9999px;
-  background-color: alpha(var(--accent-bg-color), 0.22);
-  color: var(--accent-color);
+  background-color: rgba(0, 0, 0, 0.58);
+  color: #ffffff;
 }
 
 .cadence-nectar-active {
