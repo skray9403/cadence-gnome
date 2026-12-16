@@ -1,17 +1,26 @@
 use cadence_core::{Track, stable_track_id};
+use nectarcast::discovery::MdnsDiscovery;
+use nectarcast::wire::{
+    FramePayload, NectarFrame, PlaybackCommand, QueueTrack, PROTOCOL_VERSION,
+};
+use nectarcast::{
+    now_monotonic_us, race_quic_paths, CandidatePath, DeviceIdentity, QuicNode, QuicSession,
+    TrustStore, TrustedPeer,
+};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-pub const MDNS_SERVICE_TYPE: &str = "_nectarcast._udp";
+pub const MDNS_SERVICE_TYPE: &str = "_nectarcast._udp.local.";
 const MAX_FRAME_BYTES: usize = 512 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,12 +63,25 @@ pub struct NectarPeer {
     pub port: u16,
     pub transport_label: String,
     pub is_manual: bool,
+    #[serde(default = "default_proto_v1")]
+    pub protocol_version: u8,
+    #[serde(default)]
+    pub trusted: bool,
+    #[serde(default)]
+    pub addresses: Vec<IpAddr>,
+}
+
+fn default_proto_v1() -> u8 {
+    1
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NectarLinkUiState {
     pub device_name: String,
     pub local_endpoint: String,
+    pub v2_quic_endpoint: String,
+    pub v2_device_id: String,
+    pub mdns_active: bool,
     pub is_scanning: bool,
     pub peers: Vec<NectarPeer>,
     pub active_peer: Option<NectarPeer>,
@@ -82,53 +104,184 @@ pub enum NectarEvent {
     Handoff(IncomingHandoff),
     Command { action: String, position_ms: Option<u64> },
     Released,
+    PeersUpdated,
 }
 
-/// Wire-compatible NectarLink LAN transport (4-byte big-endian length-prefixed JSON over TCP).
-/// Interoperates 1:1 with Android Cadence's `NectarLinkManager.kt`.
+/// Dual-stack NectarCast v2 (QUIC + mutual Ed25519 TLS 1.3 + pure-Rust mDNS)
+/// with backward-compatible NectarLink v1 TCP JSON fallback.
 #[derive(Clone)]
 pub struct NectarLinkService {
     pub device_id: String,
     pub device_name: String,
     listen_port: Arc<AtomicU64>,
+    quic_port: Arc<AtomicU64>,
     transfer_seq: Arc<AtomicU64>,
     state_version: Arc<AtomicU64>,
     peers: Arc<RwLock<HashMap<String, NectarPeer>>>,
+    identity: Arc<DeviceIdentity>,
+    trust_store: TrustStore,
+    quic_node: Arc<RwLock<Option<QuicNode>>>,
+}
+
+fn nectar_config_dir() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("cadence-music")
+        .join("nectarcast")
 }
 
 impl NectarLinkService {
     pub fn new(device_name: impl Into<String>) -> Self {
-        let mut bytes = [0u8; 16];
-        rand::rng().fill_bytes(&mut bytes);
-        let device_id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let name: String = device_name.into();
+        let cfg_dir = nectar_config_dir();
+        let _ = std::fs::create_dir_all(&cfg_dir);
+
+        let identity = DeviceIdentity::load_or_create(&cfg_dir.join("identity.json"), &name)
+            .unwrap_or_else(|_| DeviceIdentity::generate(&name));
+        let trust_store = TrustStore::load_or_create(cfg_dir.join("trust_store.json"))
+            .unwrap_or_else(|_| TrustStore::in_memory());
+
+        let device_id = identity.device_id();
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
+
         Self {
             device_id,
-            device_name: device_name.into(),
+            device_name: name,
             listen_port: Arc::new(AtomicU64::new(0)),
+            quic_port: Arc::new(AtomicU64::new(0)),
             transfer_seq: Arc::new(AtomicU64::new(now_ms)),
             state_version: Arc::new(AtomicU64::new(1)),
             peers: Arc::new(RwLock::new(HashMap::new())),
+            identity: Arc::new(identity),
+            trust_store,
+            quic_node: Arc::new(RwLock::new(None)),
         }
     }
 
+    pub fn quic_port(&self) -> u16 {
+        self.quic_port.load(Ordering::Relaxed) as u16
+    }
+
+    pub fn trust_store(&self) -> &TrustStore {
+        &self.trust_store
+    }
+
+    pub fn trusted_peers(&self) -> Vec<TrustedPeer> {
+        self.trust_store.list()
+    }
+
+    /// Starts both the legacy v1 TCP listener and the NectarCast v2 QUIC mTLS + mDNS stack.
     pub async fn start_server(&self, tx: mpsc::UnboundedSender<NectarEvent>) -> std::io::Result<SocketAddr> {
         let listener = TcpListener::bind("0.0.0.0:0").await?;
-        let addr = listener.local_addr()?;
-        self.listen_port.store(addr.port() as u64, Ordering::Relaxed);
+        let tcp_addr = listener.local_addr()?;
+        self.listen_port.store(tcp_addr.port() as u64, Ordering::Relaxed);
 
+        let tx_tcp = tx.clone();
         tokio::spawn(async move {
             while let Ok((stream, _peer)) = listener.accept().await {
-                let tx_c = tx.clone();
+                let tx_c = tx_tcp.clone();
                 tokio::spawn(async move {
                     let _ = handle_client(stream, tx_c).await;
                 });
             }
         });
-        Ok(addr)
+
+        // Start NectarCast v2 QUIC mTLS + mDNS discovery
+        let bind_quic: SocketAddr = "0.0.0.0:0".parse().expect("valid quic bind addr");
+        if let Ok(node) = QuicNode::bind(bind_quic, (*self.identity).clone(), self.trust_store.clone()) {
+            if let Ok(q_addr) = node.local_addr() {
+                self.quic_port.store(q_addr.port() as u64, Ordering::Relaxed);
+            }
+            if let Ok(mut guard) = self.quic_node.write() {
+                *guard = Some(node.clone());
+            }
+
+            let tx_quic = tx.clone();
+            let node_accept = node.clone();
+            tokio::spawn(async move {
+                while let Ok(session) = node_accept.accept().await {
+                    let tx_s = tx_quic.clone();
+                    tokio::spawn(async move {
+                        handle_quic_session(session, tx_s).await;
+                    });
+                }
+            });
+
+            // Pure-Rust mDNS advertise + browse for `_nectarcast._udp.local.`
+            let dev_id = self.device_id.clone();
+            let dev_name = self.device_name.clone();
+            let q_port = self.quic_port();
+            let peers_map = self.peers.clone();
+            let trust = self.trust_store.clone();
+            let tx_mdns = tx.clone();
+
+            tokio::spawn(async move {
+                if let Ok(mut mdns) = MdnsDiscovery::new() {
+                    let _ = mdns.advertise(
+                        &dev_id,
+                        &dev_name,
+                        q_port,
+                        &["quic", "push", "clock", "ytmusic"],
+                    );
+                    if let Ok(receiver) = mdns.browse() {
+                        // Move blocking mdns-sd Receiver polling onto a dedicated thread
+                        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel();
+                        std::thread::spawn(move || {
+                            while let Ok(ev) = receiver.recv() {
+                                if ev_tx.send(ev).is_err() {
+                                    break;
+                                }
+                            }
+                        });
+                        while let Some(ev) = ev_rx.recv().await {
+                            if let mdns_sd::ServiceEvent::ServiceResolved(info) = ev {
+                                if let Some(dp) = MdnsDiscovery::parse_resolved(&info) {
+                                    if dp.device_id == dev_id {
+                                        continue;
+                                    }
+                                    let host = dp
+                                        .addresses
+                                        .iter()
+                                        .find(|ip| ip.is_ipv4())
+                                        .or_else(|| dp.addresses.first())
+                                        .map(|ip| ip.to_string())
+                                        .unwrap_or_default();
+                                    if host.is_empty() {
+                                        continue;
+                                    }
+                                    let is_trusted = trust.get_by_device_id(&dp.device_id).is_some();
+                                    let peer = NectarPeer {
+                                        device_id: dp.device_id.clone(),
+                                        display_name: dp.display_name,
+                                        platform: NectarPlatform::Unknown,
+                                        host,
+                                        port: dp.quic_port,
+                                        transport_label: if is_trusted {
+                                            "QUIC mTLS · Trusted".to_string()
+                                        } else {
+                                            "NectarCast v2 · mDNS".to_string()
+                                        },
+                                        is_manual: false,
+                                        protocol_version: dp.protocol_version,
+                                        trusted: is_trusted,
+                                        addresses: dp.addresses,
+                                    };
+                                    if let Ok(mut map) = peers_map.write() {
+                                        map.insert(peer.device_id.clone(), peer);
+                                    }
+                                    let _ = tx_mdns.send(NectarEvent::PeersUpdated);
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        Ok(tcp_addr)
     }
 
     pub fn add_manual_peer(&self, host_port: &str) -> Result<NectarPeer, String> {
@@ -149,8 +302,11 @@ impl NectarLinkService {
             platform: NectarPlatform::Unknown,
             host: host.trim().to_string(),
             port,
-            transport_label: "Direct · TCP".to_string(),
+            transport_label: "Direct · TCP v1".to_string(),
             is_manual: true,
+            protocol_version: 1,
+            trusted: false,
+            addresses: Vec::new(),
         };
         if let Ok(mut map) = self.peers.write() {
             map.insert(peer.device_id.clone(), peer.clone());
@@ -179,7 +335,7 @@ impl NectarLinkService {
         let video_id = current_track
             .yt_video_id
             .as_ref()
-            .ok_or_else(|| "Play a YouTube Music track to cast via NectarLink".to_string())?;
+            .ok_or_else(|| "Play a YouTube Music track to cast via NectarCast".to_string())?;
 
         let mut items = vec![current_track.clone()];
         for t in queue {
@@ -191,6 +347,69 @@ impl NectarLinkService {
             }
         }
 
+        // Try NectarCast v2 QUIC mTLS when peer is v2 & trusted
+        if peer.protocol_version >= 2 {
+            if let Some(trusted) = self.trust_store.get_by_device_id(&peer.device_id) {
+                let node_opt = self.quic_node.read().ok().and_then(|g| g.clone());
+                if let Some(node) = node_opt {
+                    let tracks_v2: Vec<QueueTrack> = items
+                        .iter()
+                        .map(|t| QueueTrack {
+                            video_id: t.yt_video_id.clone().unwrap_or_default(),
+                            title: t.title.clone(),
+                            artists: vec![t.artist.clone()],
+                            duration_sec: t.duration_ms / 1000,
+                            thumbnail_url: t.art_uri.clone(),
+                        })
+                        .collect();
+
+                    let mut candidates: Vec<CandidatePath> = peer
+                        .addresses
+                        .iter()
+                        .enumerate()
+                        .map(|(i, ip)| CandidatePath {
+                            label: if ip.is_ipv4() { "lan-v4".into() } else { "lan-v6".into() },
+                            addr: SocketAddr::new(*ip, peer.port),
+                            stagger: Duration::from_millis((i as u64) * 15),
+                        })
+                        .collect();
+                    if candidates.is_empty() {
+                        if let Ok(ip) = peer.host.parse::<IpAddr>() {
+                            candidates.push(CandidatePath {
+                                label: "direct".into(),
+                                addr: SocketAddr::new(ip, peer.port),
+                                stagger: Duration::ZERO,
+                            });
+                        }
+                    }
+
+                    if !candidates.is_empty() {
+                        let (_label, mut session) =
+                            race_quic_paths(&node, candidates, &trusted, Duration::from_secs(4))
+                                .await
+                                .map_err(|e| format!("QUIC handoff failed: {e}"))?;
+                        let seq = self.transfer_seq.fetch_add(1, Ordering::Relaxed) + 1;
+                        let frame = NectarFrame::new(
+                            PROTOCOL_VERSION,
+                            seq,
+                            FramePayload::Command(PlaybackCommand::Handoff {
+                                tracks: tracks_v2,
+                                start_index: 0,
+                                position_ms,
+                                auto_play: is_playing,
+                            }),
+                        );
+                        session
+                            .send_frame(&frame)
+                            .await
+                            .map_err(|e| format!("QUIC send failed: {e}"))?;
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        // Legacy v1 TCP JSON fallback
         let queue_json: Vec<Value> = items
             .iter()
             .map(|t| {
@@ -258,6 +477,124 @@ impl NectarLinkService {
         send_frame(&peer.host, peer.port, &frame).await?;
         Ok(())
     }
+}
+
+async fn handle_quic_session(mut session: QuicSession, tx: mpsc::UnboundedSender<NectarEvent>) {
+    let peer_name = session.peer().display_name.clone();
+    let dgram_conn = session.connection();
+    let dgram_task = tokio::spawn(async move {
+        let mut dgram_seq: u64 = 1;
+        while let Ok(bytes) = dgram_conn.read_datagram().await {
+            if let Ok(pkt) = NectarFrame::decode_cbor(&bytes) {
+                if let FramePayload::ClockPing { t1_us } = pkt.payload {
+                    let t2_us = now_monotonic_us();
+                    let t3_us = now_monotonic_us();
+                    let pong = NectarFrame::new(
+                        PROTOCOL_VERSION,
+                        dgram_seq,
+                        FramePayload::ClockPong { t1_us, t2_us, t3_us },
+                    );
+                    dgram_seq += 1;
+                    if let Ok(encoded) = pong.encode_cbor() {
+                        let _ = dgram_conn.send_datagram(encoded.into());
+                    }
+                }
+            }
+        }
+    });
+
+    while let Ok(frame) = session.recv_frame().await {
+        match frame.payload {
+            FramePayload::Command(cmd) => match cmd {
+                PlaybackCommand::Handoff {
+                    tracks,
+                    start_index,
+                    position_ms,
+                    auto_play,
+                } => {
+                    let converted: Vec<Track> = tracks
+                        .into_iter()
+                        .filter_map(|qt| qt.sanitized())
+                        .map(|qt| {
+                            let artist = if qt.artists.is_empty() {
+                                "YouTube Music".to_string()
+                            } else {
+                                qt.artists.join(", ")
+                            };
+                            Track {
+                                id: stable_track_id(&qt.video_id),
+                                title: qt.title,
+                                artist,
+                                album: "NectarCast".to_string(),
+                                album_id: 0,
+                                duration_ms: qt.duration_sec * 1000,
+                                content_uri: Some(format!("yt://{}", qt.video_id)),
+                                art_uri: qt.thumbnail_url,
+                                palette_key: "midnight".to_string(),
+                                codec_label: "NectarCast v2".to_string(),
+                                is_lossless: false,
+                                lyrics: Vec::new(),
+                                yt_video_id: Some(qt.video_id),
+                                synced_lyrics: Vec::new(),
+                                motion_poster_url: None,
+                            }
+                        })
+                        .collect();
+                    let active_video_id = converted
+                        .get(start_index)
+                        .or_else(|| converted.first())
+                        .and_then(|t| t.yt_video_id.clone())
+                        .unwrap_or_default();
+                    let _ = tx.send(NectarEvent::Handoff(IncomingHandoff {
+                        controller_name: peer_name.clone(),
+                        active_video_id,
+                        position_ms,
+                        is_playing: auto_play,
+                        queue: converted,
+                    }));
+                }
+                PlaybackCommand::Play => {
+                    let _ = tx.send(NectarEvent::Command {
+                        action: "play".into(),
+                        position_ms: None,
+                    });
+                }
+                PlaybackCommand::Pause => {
+                    let _ = tx.send(NectarEvent::Command {
+                        action: "pause".into(),
+                        position_ms: None,
+                    });
+                }
+                PlaybackCommand::Stop => {
+                    let _ = tx.send(NectarEvent::Released);
+                }
+                PlaybackCommand::Next => {
+                    let _ = tx.send(NectarEvent::Command {
+                        action: "next".into(),
+                        position_ms: None,
+                    });
+                }
+                PlaybackCommand::Prev => {
+                    let _ = tx.send(NectarEvent::Command {
+                        action: "previous".into(),
+                        position_ms: None,
+                    });
+                }
+                PlaybackCommand::Seek { position_ms } => {
+                    let _ = tx.send(NectarEvent::Command {
+                        action: "seek".into(),
+                        position_ms: Some(position_ms),
+                    });
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+        let ack = NectarFrame::new(PROTOCOL_VERSION, frame.seq, FramePayload::Ack { seq: frame.seq });
+        let _ = session.send_frame(&ack).await;
+    }
+
+    dgram_task.abort();
 }
 
 async fn send_frame(host: &str, port: u16, payload: &Value) -> Result<Value, String> {

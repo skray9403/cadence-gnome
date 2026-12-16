@@ -1,33 +1,77 @@
-/* Solid GNOME 51 / Libadwaita styling — zero blur, zero glass, crisp Adwaita surfaces */
-.cadence-mini-player {
-  background-color: var(--headerbar-bg-color);
-  border-top: 1px solid var(--border-color);
+/* Amberol-inspired GNOME 51 / Libadwaita styling for Cadence Music */
+
+.amberol-canvas {
+  background-color: var(--window-bg-color);
+  background-image: radial-gradient(
+    circle at 50% 24%,
+    alpha(var(--accent-bg-color), 0.16) 0%,
+    transparent 68%
+  );
+  transition: background-image 400ms ease, background-color 250ms ease;
 }
 
-.cadence-mini-art {
-  border-radius: 8px;
-  background-color: var(--card-bg-color);
-  padding: 6px;
+.amberol-tint-terracotta {
+  background-image: radial-gradient(circle at 50% 24%, rgba(214, 96, 62, 0.22) 0%, transparent 68%);
 }
 
-.cadence-hero-art {
-  border-radius: 16px;
+.amberol-tint-midnight {
+  background-image: radial-gradient(circle at 50% 24%, rgba(72, 128, 224, 0.22) 0%, transparent 68%);
+}
+
+.amberol-tint-emerald {
+  background-image: radial-gradient(circle at 50% 24%, rgba(56, 178, 126, 0.22) 0%, transparent 68%);
+}
+
+.amberol-tint-violet {
+  background-image: radial-gradient(circle at 50% 24%, rgba(154, 102, 224, 0.22) 0%, transparent 68%);
+}
+
+.amberol-tint-amber {
+  background-image: radial-gradient(circle at 50% 24%, rgba(224, 160, 56, 0.22) 0%, transparent 68%);
+}
+
+.amberol-cover-frame {
+  border-radius: 18px;
   background-color: var(--card-bg-color);
-  padding: 24px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  padding: 28px;
+}
+
+.amberol-play-btn {
+  min-width: 56px;
+  min-height: 56px;
+  border-radius: 9999px;
+}
+
+.amberol-time-label {
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85em;
+  opacity: 0.78;
+}
+
+.amberol-sidebar {
+  background-color: var(--sidebar-bg-color);
 }
 
 .cadence-badge {
   font-size: 0.78em;
   font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background-color: var(--accent-bg-color);
-  color: var(--accent-fg-color);
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: alpha(var(--accent-bg-color), 0.2);
+  color: var(--accent-color);
+}
+
+.cadence-nectar-active {
+  background-color: alpha(var(--accent-bg-color), 0.18);
+  color: var(--accent-color);
+  border-radius: 9999px;
 }
 
 window.cadence-amoled {
   --window-bg-color: #000000;
   --view-bg-color: #000000;
-  --headerbar-bg-color: #080808;
+  --headerbar-bg-color: #060606;
+  --sidebar-bg-color: #080808;
   --card-bg-color: #101010;
 }
