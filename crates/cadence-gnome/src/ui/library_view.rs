@@ -28,27 +28,33 @@ impl LibraryView {
             .build();
 
         let clamp = adw::Clamp::builder()
-            .maximum_size(860)
-            .margin_top(16)
-            .margin_bottom(24)
-            .margin_start(16)
-            .margin_end(16)
+            .maximum_size(480)
+            .tightening_threshold(240)
+            .margin_top(12)
+            .margin_bottom(20)
+            .margin_start(12)
+            .margin_end(12)
             .build();
 
-        let vbox = gtk::Box::new(Orientation::Vertical, 18);
+        let vbox = gtk::Box::new(Orientation::Vertical, 14);
 
-        // Top action strip: Scan local music, Refresh YT Home, Listening Recap
-        let header_row = gtk::Box::new(Orientation::Horizontal, 8);
-        let heading = gtk::Label::new(Some("Home & Library"));
-        heading.add_css_class("title-1");
+        // Top action strip: compact sidebar-friendly heading + icon actions
+        let header_row = gtk::Box::new(Orientation::Horizontal, 6);
+        let heading = gtk::Label::new(Some("Library"));
+        heading.add_css_class("title-3");
         heading.set_halign(gtk::Align::Start);
         heading.set_hexpand(true);
+        heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-        let scan_btn = gtk::Button::with_label("Scan local music");
-        scan_btn.set_icon_name("folder-music-symbolic");
-
-        let yt_btn = gtk::Button::with_label("Refresh Quick picks");
+        let yt_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
         yt_btn.add_css_class("flat");
+        yt_btn.add_css_class("circular");
+        yt_btn.set_tooltip_text(Some("Refresh Quick picks"));
+
+        let scan_btn = gtk::Button::from_icon_name("folder-music-symbolic");
+        scan_btn.add_css_class("flat");
+        scan_btn.add_css_class("circular");
+        scan_btn.set_tooltip_text(Some("Scan local music"));
 
         header_row.append(&heading);
         header_row.append(&yt_btn);
@@ -56,27 +62,36 @@ impl LibraryView {
         vbox.append(&header_row);
 
         // Listening Recap summary banner
-        let stats_box = gtk::Box::new(Orientation::Horizontal, 12);
+        let stats_box = gtk::Box::new(Orientation::Horizontal, 10);
         stats_box.add_css_class("card");
         stats_box.set_margin_top(2);
         let stats_inner = gtk::Box::new(Orientation::Vertical, 2);
         stats_inner.set_margin_top(10);
         stats_inner.set_margin_bottom(10);
-        stats_inner.set_margin_start(14);
-        stats_inner.set_margin_end(14);
+        stats_inner.set_margin_start(12);
+        stats_inner.set_margin_end(12);
+        stats_inner.set_hexpand(true);
         let stats_title = gtk::Label::new(Some("Listening recap"));
         stats_title.add_css_class("heading");
         stats_title.set_halign(gtk::Align::Start);
+        stats_title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         let stats_label = gtk::Label::new(Some("0 plays · 0 min · 0 day streak"));
         stats_label.add_css_class("dim-label");
         stats_label.set_halign(gtk::Align::Start);
+        stats_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         stats_inner.append(&stats_title);
         stats_inner.append(&stats_label);
         stats_box.append(&stats_inner);
         vbox.append(&stats_box);
 
-        // Filter pills: All / Lossless / Favorites / Offline
-        let filter_row = gtk::Box::new(Orientation::Horizontal, 6);
+        // Filter pills: All / Lossless / Favorites / Offline (wrapping FlowBox for narrow sidebar)
+        let filter_row = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .column_spacing(6)
+            .row_spacing(6)
+            .max_children_per_line(4)
+            .min_children_per_line(2)
+            .build();
         let tracks_list = gtk::ListBox::new();
         tracks_list.add_css_class("boxed-list");
         tracks_list.set_selection_mode(gtk::SelectionMode::None);
@@ -111,14 +126,15 @@ impl LibraryView {
                     v_c.refresh();
                 }
             });
-            filter_row.append(&btn);
+            filter_row.insert(&btn, -1);
         }
         vbox.append(&filter_row);
 
         // Quick picks (YouTube Music Home)
-        let yt_heading = gtk::Label::new(Some("Quick picks (YouTube Music)"));
-        yt_heading.add_css_class("title-3");
+        let yt_heading = gtk::Label::new(Some("Quick picks"));
+        yt_heading.add_css_class("title-4");
         yt_heading.set_halign(gtk::Align::Start);
+        yt_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
         vbox.append(&yt_heading);
         vbox.append(&yt_picks_list);
 

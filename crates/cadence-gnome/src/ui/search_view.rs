@@ -22,22 +22,22 @@ impl SearchView {
         toast_overlay: adw::ToastOverlay,
         on_play_track: Rc<dyn Fn(Track)>,
     ) -> Self {
-        let root = gtk::Box::new(Orientation::Vertical, 12);
-        root.set_margin_top(14);
-        root.set_margin_start(16);
-        root.set_margin_end(16);
+        let root = gtk::Box::new(Orientation::Vertical, 10);
+        root.set_margin_top(12);
+        root.set_margin_start(12);
+        root.set_margin_end(12);
 
         let entry = gtk::SearchEntry::builder()
-            .placeholder_text("Search YouTube Music, Apple playlists, or local library…")
+            .placeholder_text("Search catalog or local library…")
             .hexpand(true)
             .build();
 
-        let mode_row = gtk::Box::new(Orientation::Horizontal, 8);
-        let catalog_btn = gtk::ToggleButton::with_label("Catalog (YouTube & Apple)");
-        catalog_btn.add_css_class("pill");
+        let mode_row = gtk::Box::new(Orientation::Horizontal, 0);
+        mode_row.add_css_class("linked");
+        mode_row.set_homogeneous(true);
+        let catalog_btn = gtk::ToggleButton::with_label("Catalog");
         catalog_btn.set_active(true);
-        let local_btn = gtk::ToggleButton::with_label("Local Library");
-        local_btn.add_css_class("pill");
+        let local_btn = gtk::ToggleButton::with_label("Local");
         local_btn.set_group(Some(&catalog_btn));
         mode_row.append(&catalog_btn);
         mode_row.append(&local_btn);
@@ -60,9 +60,10 @@ impl SearchView {
         results_list.add_css_class("boxed-list");
         results_list.set_selection_mode(gtk::SelectionMode::None);
 
-        let cols_hdr = gtk::Label::new(Some("Albums, Artists & Apple Music Playlists"));
-        cols_hdr.add_css_class("title-3");
+        let cols_hdr = gtk::Label::new(Some("Albums & Playlists"));
+        cols_hdr.add_css_class("title-4");
         cols_hdr.set_halign(gtk::Align::Start);
+        cols_hdr.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         let collections_list = gtk::ListBox::new();
         collections_list.add_css_class("boxed-list");

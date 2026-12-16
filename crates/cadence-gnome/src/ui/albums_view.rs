@@ -139,8 +139,9 @@ impl AlbumsView {
 
         let vbox = gtk::Box::new(Orientation::Vertical, 14);
         let title = gtk::Label::new(Some(&album.title));
-        title.add_css_class("title-1");
+        title.add_css_class("title-2");
         title.set_halign(gtk::Align::Start);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         let subtitle = gtk::Label::new(Some(&format!(
             "{} · {} songs",
@@ -149,6 +150,7 @@ impl AlbumsView {
         )));
         subtitle.add_css_class("dim-label");
         subtitle.set_halign(gtk::Align::Start);
+        subtitle.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         let list = gtk::ListBox::new();
         list.add_css_class("boxed-list");

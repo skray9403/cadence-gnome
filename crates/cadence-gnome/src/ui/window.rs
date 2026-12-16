@@ -47,6 +47,7 @@ pub fn build_ui(app: &adw::Application) {
     let toast_overlay = adw::ToastOverlay::new();
     let split_view = adw::OverlaySplitView::builder()
         .show_sidebar(false)
+        .min_sidebar_width(260.0)
         .max_sidebar_width(330.0)
         .sidebar_width_fraction(0.4)
         .build();
@@ -94,6 +95,7 @@ pub fn build_ui(app: &adw::Application) {
     sidebar_toolbar.add_css_class("amberol-sidebar");
 
     let sidebar_stack = adw::ViewStack::new();
+    sidebar_stack.set_hhomogeneous(false);
     let sidebar_switcher_bar = adw::ViewSwitcherBar::builder()
         .stack(&sidebar_stack)
         .reveal(true)
