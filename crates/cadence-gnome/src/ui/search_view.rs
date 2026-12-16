@@ -363,8 +363,9 @@ impl SearchView {
         let toasts = self.toast_overlay.clone();
         let view_c = self.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Result<YtCollectionDetail, String>>();
+        let ctrl_bg = ctrl.clone();
         ctrl.runtime.spawn(async move {
-            let _ = tx.send(ctrl.open_collection(&col).await);
+            let _ = tx.send(ctrl_bg.open_collection(&col).await);
         });
         glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
             match rx.try_recv() {

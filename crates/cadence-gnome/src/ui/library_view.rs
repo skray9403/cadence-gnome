@@ -324,8 +324,9 @@ impl LibraryView {
         let toasts = self.toast_overlay.clone();
         let v_c = self.clone();
         let (tx, rx) = std::sync::mpsc::channel::<Result<YtCollectionDetail, String>>();
+        let ctrl_bg = ctrl.clone();
         ctrl.runtime.spawn(async move {
-            let _ = tx.send(ctrl.open_collection(&col).await);
+            let _ = tx.send(ctrl_bg.open_collection(&col).await);
         });
         glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
             match rx.try_recv() {
@@ -480,8 +481,9 @@ impl LibraryView {
                 let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
                 let ctrl = v.controller.clone();
                 let t_bg = tc.clone();
+                let ctrl_bg = ctrl.clone();
                 ctrl.runtime.spawn(async move {
-                    let _ = tx.send(ctrl.download_track(&t_bg).await);
+                    let _ = tx.send(ctrl_bg.download_track(&t_bg).await);
                 });
                 let v_done = v.clone();
                 let btn_done = btn_c.clone();
