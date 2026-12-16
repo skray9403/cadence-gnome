@@ -1,13 +1,12 @@
 use cadence_core::{Track, stable_track_id};
 use nectarcast::discovery::MdnsDiscovery;
 use nectarcast::wire::{
-    FramePayload, NectarFrame, PlaybackCommand, QueueTrack, PROTOCOL_VERSION,
+    FramePayload, NectarFrame, PlaybackCommand, QueueTrack,
 };
 use nectarcast::{
     now_monotonic_us, race_quic_paths, CandidatePath, DeviceIdentity, QuicNode, QuicSession,
     TrustStore, TrustedPeer,
 };
-use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -252,7 +251,7 @@ impl NectarLinkService {
                                     if host.is_empty() {
                                         continue;
                                     }
-                                    let is_trusted = trust.get_by_device_id(&dp.device_id).is_some();
+                                    let is_trusted = trust.list().into_iter().any(|p| p.device_id == dp.device_id);
                                     let peer = NectarPeer {
                                         device_id: dp.device_id.clone(),
                                         display_name: dp.display_name,
@@ -349,7 +348,7 @@ impl NectarLinkService {
 
         // Try NectarCast v2 QUIC mTLS when peer is v2 & trusted
         if peer.protocol_version >= 2 {
-            if let Some(trusted) = self.trust_store.get_by_device_id(&peer.device_id) {
+            if let Some(trusted) = self.trust_store.list().into_iter().find(|p| p.device_id == peer.device_id) {
                 let node_opt = self.quic_node.read().ok().and_then(|g| g.clone());
                 if let Some(node) = node_opt {
                     let tracks_v2: Vec<QueueTrack> = items
@@ -390,7 +389,7 @@ impl NectarLinkService {
                                 .map_err(|e| format!("QUIC handoff failed: {e}"))?;
                         let seq = self.transfer_seq.fetch_add(1, Ordering::Relaxed) + 1;
                         let frame = NectarFrame::new(
-                            PROTOCOL_VERSION,
+                            1,
                             seq,
                             FramePayload::Command(PlaybackCommand::Handoff {
                                 tracks: tracks_v2,
@@ -490,7 +489,7 @@ async fn handle_quic_session(mut session: QuicSession, tx: mpsc::UnboundedSender
                     let t2_us = now_monotonic_us();
                     let t3_us = now_monotonic_us();
                     let pong = NectarFrame::new(
-                        PROTOCOL_VERSION,
+                        1,
                         dgram_seq,
                         FramePayload::ClockPong { t1_us, t2_us, t3_us },
                     );
@@ -590,7 +589,7 @@ async fn handle_quic_session(mut session: QuicSession, tx: mpsc::UnboundedSender
             },
             _ => {}
         }
-        let ack = NectarFrame::new(PROTOCOL_VERSION, frame.seq, FramePayload::Ack { seq: frame.seq });
+        let ack = NectarFrame::new(frame.epoch, frame.seq, FramePayload::Ack { seq: frame.seq });
         let _ = session.send_frame(&ack).await;
     }
 
