@@ -42,10 +42,10 @@ impl CadenceAudioEngine {
         let convert_out = gst::ElementFactory::make("audioconvert")
             .build()
             .map_err(|e| e.to_string())?;
-        let sink = gst::ElementFactory::make("pipewiresink")
+        let sink = gst::ElementFactory::make("autoaudiosink")
             .build()
-            .or_else(|_| gst::ElementFactory::make("autoaudiosink").build())
-            .map_err(|e| format!("No PipeWire or autoaudiosink found: {e}"))?;
+            .or_else(|_| gst::ElementFactory::make("pipewiresink").build())
+            .map_err(|e| format!("No audio sink (autoaudiosink / pipewiresink) found: {e}"))?;
 
         sink_bin
             .add_many([&convert_in, &capsfilter, &identity, &convert_out, &sink])

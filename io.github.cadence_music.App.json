@@ -14,6 +14,7 @@
         "--device=dri",
         "--socket=wayland",
         "--socket=pulseaudio",
+        "--filesystem=xdg-run/pipewire-0",
         "--filesystem=xdg-music:rw",
         "--own-name=org.mpris.MediaPlayer2.cadence"
     ],
