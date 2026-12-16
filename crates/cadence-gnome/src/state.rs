@@ -210,8 +210,9 @@ impl AppController {
     }
 
     pub async fn search_catalog(&self, query: &str) -> Result<(), String> {
-        let (yt_res, apple_playlists) = tokio::join!(
+        let (yt_res, apple_songs, apple_playlists) = tokio::join!(
             self.innertube.search(query),
+            self.apple.search_songs(query),
             self.apple.search_editorial_playlists(query)
         );
         let yt = yt_res.map_err(|e| e.to_string())?;
@@ -220,10 +221,46 @@ impl AppController {
             .read()
             .map(|s| s.preferences.clean_studio_guard)
             .unwrap_or(true);
-        let songs = CleanStudioGuard::filter_if_enabled(yt.songs, clean_guard);
+        let yt_songs = CleanStudioGuard::filter_if_enabled(yt.songs, clean_guard);
+
+        // Merge Apple Music + YouTube Music with (clean_title, primary_artist) dedup (Apple wins metadata/art)
+        let mut merged_songs: Vec<Track> = Vec::new();
+        let mut key_to_idx: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for mut a_track in apple_songs {
+            let key = format!(
+                "{}|{}",
+                AppleMusicMatcher::clean_title(&a_track.title).to_lowercase(),
+                AppleMusicMatcher::primary_artist(&a_track.artist).to_lowercase()
+            );
+            if let Some(yt_match) = yt_songs.iter().find(|y| {
+                format!(
+                    "{}|{}",
+                    AppleMusicMatcher::clean_title(&y.title).to_lowercase(),
+                    AppleMusicMatcher::primary_artist(&y.artist).to_lowercase()
+                ) == key
+            }) {
+                a_track.yt_video_id = yt_match.yt_video_id.clone();
+            }
+            if !key_to_idx.contains_key(&key) {
+                key_to_idx.insert(key, merged_songs.len());
+                merged_songs.push(a_track);
+            }
+        }
+        for y_track in yt_songs {
+            let key = format!(
+                "{}|{}",
+                AppleMusicMatcher::clean_title(&y_track.title).to_lowercase(),
+                AppleMusicMatcher::primary_artist(&y_track.artist).to_lowercase()
+            );
+            if !key_to_idx.contains_key(&key) {
+                key_to_idx.insert(key, merged_songs.len());
+                merged_songs.push(y_track);
+            }
+        }
+
         if let Ok(mut st) = self.ui_state.write() {
             st.search_query = query.to_string();
-            st.yt_search_results = songs;
+            st.yt_search_results = merged_songs;
             st.yt_search_artists = yt.artists;
             st.yt_search_albums = yt.albums;
             st.apple_search_playlists = apple_playlists;
@@ -239,6 +276,238 @@ impl AppController {
             st.is_loading_yt_browse = false;
         }
         Ok(page.detail)
+    }
+
+    pub async fn open_collection(&self, col: &YtCollection) -> Result<YtCollectionDetail, String> {
+        if col.browse_id.starts_with("apple:") {
+            let prefs = self.prefs_repo.load();
+            let mut detail = self
+                .apple
+                .fetch_collection_detail(
+                    &col.browse_id,
+                    Some(&prefs.apple_music_token),
+                    Some(&prefs.apple_developer_token),
+                )
+                .await?;
+            if detail.title == "Apple Music Playlist" && !col.title.is_empty() {
+                detail.title = col.title.clone();
+            }
+            if let Ok(mut st) = self.ui_state.write() {
+                st.active_yt_collection = Some(detail.clone());
+            }
+            return Ok(detail);
+        }
+        if let Some(pl_id) = col.browse_id.strip_prefix("spotify:playlist:") {
+            let detail = self.fetch_spotify_playlist_detail(pl_id, &col.title).await?;
+            if let Ok(mut st) = self.ui_state.write() {
+                st.active_yt_collection = Some(detail.clone());
+            }
+            return Ok(detail);
+        }
+        self.open_yt_collection(&col.browse_id).await
+    }
+
+    pub async fn sync_apple_music_library(&self) -> Result<usize, String> {
+        let prefs = self.prefs_repo.load();
+        let playlists = self
+            .apple
+            .sync_personal_playlists(&prefs.apple_music_token, Some(&prefs.apple_developer_token))
+            .await?;
+        let count = playlists.len();
+        if let Ok(mut st) = self.ui_state.write() {
+            st.synced_apple_playlists = playlists;
+        }
+        Ok(count)
+    }
+
+    async fn fetch_spotify_access_token(&self) -> Result<String, String> {
+        let prefs = self.prefs_repo.load();
+        let sp_dc = prefs.spotify_cookie.trim().to_string();
+        if sp_dc.is_empty() {
+            return Err("Paste your Spotify sp_dc cookie first".to_string());
+        }
+        let cookie_header = if sp_dc.contains("sp_dc=") {
+            sp_dc
+        } else {
+            format!("sp_dc={sp_dc}")
+        };
+        let http = reqwest::Client::new();
+        let resp = http
+            .get("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
+            .header("Cookie", cookie_header)
+            .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+            .send()
+            .await
+            .map_err(|e| format!("Spotify token request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Spotify rejected sp_dc cookie (HTTP {})", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        val.get("accessToken")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| "Spotify accessToken missing in response".to_string())
+    }
+
+    pub async fn sync_spotify_library(&self) -> Result<usize, String> {
+        let token = self.fetch_spotify_access_token().await?;
+        let http = reqwest::Client::new();
+        let resp = http
+            .get("https://api.spotify.com/v1/me/playlists?limit=50")
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await
+            .map_err(|e| format!("Spotify playlists request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("Spotify API error (HTTP {})", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let items = val.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let playlists: Vec<YtCollection> = items
+            .iter()
+            .filter_map(|item| {
+                let id = item.get("id")?.as_str()?;
+                let name = item.get("name")?.as_str()?.to_string();
+                let count = item
+                    .get("tracks")
+                    .and_then(|t| t.get("total"))
+                    .and_then(|n| n.as_u64())
+                    .unwrap_or(0);
+                let art = item
+                    .get("images")
+                    .and_then(|imgs| imgs.as_array())
+                    .and_then(|arr| arr.first())
+                    .and_then(|img| img.get("url"))
+                    .and_then(|u| u.as_str())
+                    .map(|s| s.to_string());
+                Some(YtCollection {
+                    browse_id: format!("spotify:playlist:{id}"),
+                    title: name,
+                    subtitle: format!("Spotify · {count} tracks"),
+                    art_uri: art,
+                    kind: "PLAYLIST".to_string(),
+                })
+            })
+            .collect();
+        let count = playlists.len();
+        if let Ok(mut st) = self.ui_state.write() {
+            st.synced_spotify_playlists = playlists;
+        }
+        Ok(count)
+    }
+
+    async fn fetch_spotify_playlist_detail(
+        &self,
+        playlist_id: &str,
+        title: &str,
+    ) -> Result<YtCollectionDetail, String> {
+        let token = self.fetch_spotify_access_token().await?;
+        let http = reqwest::Client::new();
+        let url = format!("https://api.spotify.com/v1/playlists/{playlist_id}/tracks?limit=100");
+        let resp = http
+            .get(&url)
+            .header("Authorization", format!("Bearer {token}"))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("Spotify playlist fetch failed (HTTP {})", resp.status()));
+        }
+        let val: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
+        let items = val.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        let mut tracks = Vec::new();
+        for entry in &items {
+            let Some(t) = entry.get("track") else { continue };
+            let Some(name) = t.get("name").and_then(|v| v.as_str()) else { continue };
+            let id = t.get("id").and_then(|v| v.as_str()).unwrap_or(name);
+            let artist = t
+                .get("artists")
+                .and_then(|a| a.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|a| a.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown");
+            let album = t
+                .get("album")
+                .and_then(|a| a.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("Spotify");
+            let dur = t.get("duration_ms").and_then(|v| v.as_u64()).unwrap_or(0);
+            let art = t
+                .get("album")
+                .and_then(|a| a.get("images"))
+                .and_then(|imgs| imgs.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|img| img.get("url"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            tracks.push(Track {
+                id: cadence_core::stable_track_id(&format!("spotify:track:{id}")),
+                title: name.to_string(),
+                artist: artist.to_string(),
+                album: album.to_string(),
+                album_id: cadence_core::stable_track_id(&format!("spotify:playlist:{playlist_id}")),
+                duration_ms: dur,
+                content_uri: None,
+                art_uri: art,
+                palette_key: "emerald".to_string(),
+                codec_label: "Spotify".to_string(),
+                is_lossless: false,
+                lyrics: Vec::new(),
+                yt_video_id: None,
+                synced_lyrics: Vec::new(),
+                motion_poster_url: None,
+            });
+        }
+        Ok(YtCollectionDetail {
+            browse_id: format!("spotify:playlist:{playlist_id}"),
+            title: title.to_string(),
+            subtitle: format!("Spotify · {} tracks", tracks.len()),
+            meta: None,
+            art_uri: tracks.first().and_then(|t| t.art_uri.clone()),
+            kind: "PLAYLIST".to_string(),
+            tracks,
+            albums: Vec::new(),
+            motion_poster_url: None,
+            upgraded_art_uri: None,
+        })
+    }
+
+    pub async fn download_track(&self, track: &Track) -> Result<String, String> {
+        let mut resolved = track.clone();
+        if resolved.yt_video_id.is_none() {
+            let q = format!("{} {}", resolved.title, resolved.artist);
+            let matches = self.innertube.search_songs(&q).await.map_err(|e| e.to_string())?;
+            if let Some(first) = matches.into_iter().next() {
+                resolved.yt_video_id = first.yt_video_id;
+            }
+        }
+        let vid = resolved
+            .yt_video_id
+            .clone()
+            .ok_or_else(|| "Could not resolve stream for offline download".to_string())?;
+        let stream = self.innertube.resolve_stream(&vid).await.map_err(|e| e.to_string())?;
+        let ext = if stream.mime_type.contains("webm") || stream.mime_type.contains("opus") {
+            "webm"
+        } else {
+            "m4a"
+        };
+        self.downloads
+            .download_stream(&resolved, &stream.url, &stream.codec_label, ext)
+            .await?;
+        let updated = self.downloads.load_downloaded_tracks();
+        if let Ok(mut st) = self.ui_state.write() {
+            st.downloaded_tracks = updated;
+        }
+        Ok(format!("Downloaded "{}"", track.title))
+    }
+
+    pub fn delete_download(&self, video_id: &str) {
+        self.downloads.delete_download(video_id);
+        let updated = self.downloads.load_downloaded_tracks();
+        if let Ok(mut st) = self.ui_state.write() {
+            st.downloaded_tracks = updated;
+        }
     }
 
     pub async fn import_playlist_url(&self, raw_url: &str) -> Result<String, String> {
@@ -287,11 +556,30 @@ impl AppController {
                 .map_err(|e| e.to_string())?;
             return Ok((stream.url, stream.codec_label));
         }
-        let uri = track
-            .content_uri
-            .clone()
-            .ok_or_else(|| "Track has no playable URI".to_string())?;
-        Ok((uri, track.codec_label.clone()))
+        if let Some(uri) = &track.content_uri {
+            return Ok((uri.clone(), track.codec_label.clone()));
+        }
+        // Apple Music / Spotify catalog track without direct URI: resolve via YouTube Music stream
+        let q = format!("{} {}", track.title, track.artist);
+        let found = self
+            .innertube
+            .search_songs(&q)
+            .await
+            .map_err(|e| format!("Stream match failed: {e}"))?;
+        let first = found
+            .into_iter()
+            .find(|t| t.yt_video_id.is_some())
+            .ok_or_else(|| "No playable stream match found".to_string())?;
+        let vid = first.yt_video_id.unwrap();
+        if let Some(local) = self.downloads.local_file_for(&vid) {
+            return Ok((format!("file://{}", local.to_string_lossy()), "Offline".to_string()));
+        }
+        let stream = self
+            .innertube
+            .resolve_stream(&vid)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((stream.url, stream.codec_label))
     }
 
     pub async fn resolve_and_store_lyrics(&self, track: &Track) -> Option<LyricsDocument> {

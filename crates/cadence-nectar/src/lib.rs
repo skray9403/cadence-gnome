@@ -173,8 +173,22 @@ impl NectarLinkService {
     }
 
     /// Starts both the legacy v1 TCP listener and the NectarCast v2 QUIC mTLS + mDNS stack.
+    /// Binds QUIC (UDP) first and reuses the exact same port number for TCP so mDNS-discovered
+    /// peers falling back to TCP connect without ECONNREFUSED.
     pub async fn start_server(&self, tx: mpsc::UnboundedSender<NectarEvent>) -> std::io::Result<SocketAddr> {
-        let listener = TcpListener::bind("0.0.0.0:0").await?;
+        let bind_quic: SocketAddr = "0.0.0.0:0".parse().expect("valid quic bind addr");
+        let quic_node_res = QuicNode::bind(bind_quic, (*self.identity).clone(), self.trust_store.clone());
+        let preferred_port = quic_node_res
+            .as_ref()
+            .ok()
+            .and_then(|n| n.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(0);
+
+        let listener = match TcpListener::bind(("0.0.0.0", preferred_port)).await {
+            Ok(l) => l,
+            Err(_) => TcpListener::bind("0.0.0.0:0").await?,
+        };
         let tcp_addr = listener.local_addr()?;
         self.listen_port.store(tcp_addr.port() as u64, Ordering::Relaxed);
 
@@ -189,8 +203,7 @@ impl NectarLinkService {
         });
 
         // Start NectarCast v2 QUIC mTLS + mDNS discovery
-        let bind_quic: SocketAddr = "0.0.0.0:0".parse().expect("valid quic bind addr");
-        if let Ok(node) = QuicNode::bind(bind_quic, (*self.identity).clone(), self.trust_store.clone()) {
+        if let Ok(node) = quic_node_res {
             if let Ok(q_addr) = node.local_addr() {
                 self.quic_port.store(q_addr.port() as u64, Ordering::Relaxed);
             }

@@ -390,6 +390,14 @@ pub fn build_ui(app: &adw::Application) {
         "format-justify-left-symbolic",
     );
 
+    {
+        let lv = library_view.clone();
+        sidebar_stack.connect_visible_child_name_notify(move |st| {
+            if st.visible_child_name().as_deref() == Some("library") {
+                lv.refresh();
+            }
+        });
+    }
     sidebar_toolbar.set_content(Some(&sidebar_stack));
     split_view.set_sidebar(Some(&sidebar_toolbar));
 

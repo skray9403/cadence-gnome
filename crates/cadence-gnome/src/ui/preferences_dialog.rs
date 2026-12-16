@@ -177,13 +177,14 @@ pub fn show_preferences_dialog(
         .icon_name("system-users-symbolic")
         .build();
 
+    // YouTube Music Account
     let yt_group = adw::PreferencesGroup::builder()
-        .title("YouTube Music & Apple Music")
-        .description("Paste a signed-in Cookie header from music.youtube.com or an Apple Media-User-Token")
+        .title("YouTube Music")
+        .description("Paste a signed-in Cookie header from music.youtube.com for personal Quick picks")
         .build();
 
     let yt_cookie_row = adw::PasswordEntryRow::builder()
-        .title("YouTube Music Cookie (SAPISID)")
+        .title("Cookie (SAPISID)")
         .show_apply_button(true)
         .build();
     yt_cookie_row.set_text(&prefs.yt_cookie);
@@ -197,9 +198,16 @@ pub fn show_preferences_dialog(
         });
     }
     yt_group.add(&yt_cookie_row);
+    accounts_page.add(&yt_group);
+
+    // Apple Music Personal Account Sync
+    let apple_group = adw::PreferencesGroup::builder()
+        .title("Apple Music")
+        .description("Sign in at music.apple.com and paste your media-user-token cookie to sync personal playlists")
+        .build();
 
     let apple_token_row = adw::PasswordEntryRow::builder()
-        .title("Apple Music Media-User-Token (BYO)")
+        .title("Media-User-Token")
         .show_apply_button(true)
         .build();
     apple_token_row.set_text(&prefs.apple_music_token);
@@ -212,8 +220,133 @@ pub fn show_preferences_dialog(
             toasts.add_toast(adw::Toast::new("Apple Music token saved"));
         });
     }
-    yt_group.add(&apple_token_row);
-    accounts_page.add(&yt_group);
+    apple_group.add(&apple_token_row);
+
+    let apple_sync_row = adw::ActionRow::builder()
+        .title("Sync Apple Music Playlists")
+        .subtitle("Fetches your personal library playlists into the Library tab")
+        .build();
+    let apple_open_btn = gtk::Button::with_label("Open Web");
+    apple_open_btn.set_valign(gtk::Align::Center);
+    {
+        let win = window.clone();
+        apple_open_btn.connect_clicked(move |_| {
+            let launcher = gtk::UriLauncher::new("https://music.apple.com");
+            launcher.launch(Some(&win), gtk::gio::Cancellable::NONE, |_| {});
+        });
+    }
+    let apple_sync_btn = gtk::Button::with_label("Sync");
+    apple_sync_btn.add_css_class("suggested-action");
+    apple_sync_btn.set_valign(gtk::Align::Center);
+    {
+        let ctrl = controller.clone();
+        let toasts = toast_overlay.clone();
+        let btn_c = apple_sync_btn.clone();
+        apple_sync_btn.connect_clicked(move |_| {
+            btn_c.set_sensitive(false);
+            let (tx, rx) = std::sync::mpsc::channel::<Result<usize, String>>();
+            let ctrl_bg = ctrl.clone();
+            ctrl.runtime.spawn(async move {
+                let _ = tx.send(ctrl_bg.sync_apple_music_library().await);
+            });
+            let toasts_c = toasts.clone();
+            let btn_done = btn_c.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+                match rx.try_recv() {
+                    Ok(Ok(n)) => {
+                        btn_done.set_sensitive(true);
+                        toasts_c.add_toast(adw::Toast::new(&format!("Synced {n} Apple Music playlists")));
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        btn_done.set_sensitive(true);
+                        toasts_c.add_toast(adw::Toast::new(&err));
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(_) => glib::ControlFlow::Break,
+                }
+            });
+        });
+    }
+    apple_sync_row.add_suffix(&apple_open_btn);
+    apple_sync_row.add_suffix(&apple_sync_btn);
+    apple_group.add(&apple_sync_row);
+    accounts_page.add(&apple_group);
+
+    // Spotify Personal Account Sync
+    let spotify_group = adw::PreferencesGroup::builder()
+        .title("Spotify")
+        .description("Sign in at open.spotify.com and paste your sp_dc cookie to sync personal playlists")
+        .build();
+
+    let spotify_cookie_row = adw::PasswordEntryRow::builder()
+        .title("Spotify sp_dc Cookie")
+        .show_apply_button(true)
+        .build();
+    spotify_cookie_row.set_text(&prefs.spotify_cookie);
+    {
+        let ctrl = controller.clone();
+        let toasts = toast_overlay.clone();
+        spotify_cookie_row.connect_apply(move |r| {
+            let c = r.text().to_string();
+            let _ = ctrl.update_preferences(|p| p.spotify_cookie = c);
+            toasts.add_toast(adw::Toast::new("Spotify sp_dc cookie saved"));
+        });
+    }
+    spotify_group.add(&spotify_cookie_row);
+
+    let spotify_sync_row = adw::ActionRow::builder()
+        .title("Sync Spotify Playlists")
+        .subtitle("Fetches your Spotify playlists and resolves tracks on play")
+        .build();
+    let spotify_open_btn = gtk::Button::with_label("Open Web");
+    spotify_open_btn.set_valign(gtk::Align::Center);
+    {
+        let win = window.clone();
+        spotify_open_btn.connect_clicked(move |_| {
+            let launcher = gtk::UriLauncher::new("https://open.spotify.com");
+            launcher.launch(Some(&win), gtk::gio::Cancellable::NONE, |_| {});
+        });
+    }
+    let spotify_sync_btn = gtk::Button::with_label("Sync");
+    spotify_sync_btn.add_css_class("suggested-action");
+    spotify_sync_btn.set_valign(gtk::Align::Center);
+    {
+        let ctrl = controller.clone();
+        let toasts = toast_overlay.clone();
+        let btn_c = spotify_sync_btn.clone();
+        spotify_sync_btn.connect_clicked(move |_| {
+            btn_c.set_sensitive(false);
+            let (tx, rx) = std::sync::mpsc::channel::<Result<usize, String>>();
+            let ctrl_bg = ctrl.clone();
+            ctrl.runtime.spawn(async move {
+                let _ = tx.send(ctrl_bg.sync_spotify_library().await);
+            });
+            let toasts_c = toasts.clone();
+            let btn_done = btn_c.clone();
+            glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+                match rx.try_recv() {
+                    Ok(Ok(n)) => {
+                        btn_done.set_sensitive(true);
+                        toasts_c.add_toast(adw::Toast::new(&format!("Synced {n} Spotify playlists")));
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        btn_done.set_sensitive(true);
+                        toasts_c.add_toast(adw::Toast::new(&err));
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(_) => glib::ControlFlow::Break,
+                }
+            });
+        });
+    }
+    spotify_sync_row.add_suffix(&spotify_open_btn);
+    spotify_sync_row.add_suffix(&spotify_sync_btn);
+    spotify_group.add(&spotify_sync_row);
+    accounts_page.add(&spotify_group);
 
     let import_group = adw::PreferencesGroup::builder()
         .title("Import Playlist by URL")

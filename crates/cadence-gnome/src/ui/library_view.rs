@@ -1,18 +1,21 @@
 use crate::state::AppController;
-use cadence_core::{LibraryFilter, Track};
+use cadence_core::{LibraryFilter, Track, YtCollection, YtCollectionDetail};
 use gtk4::prelude::*;
-use gtk4::{self as gtk, Orientation};
+use gtk4::{self as gtk, Orientation, glib};
 use libadwaita as adw;
 use libadwaita::prelude::*;
 use std::rc::Rc;
 
 #[derive(Clone)]
 pub struct LibraryView {
-    pub root: gtk::ScrolledWindow,
+    pub root: adw::NavigationView,
+    synced_list: gtk::ListBox,
+    synced_heading: gtk::Label,
     tracks_list: gtk::ListBox,
     yt_picks_list: gtk::ListBox,
     stats_label: gtk::Label,
     controller: AppController,
+    toast_overlay: adw::ToastOverlay,
     on_play_track: Rc<dyn Fn(Track)>,
 }
 
@@ -22,6 +25,7 @@ impl LibraryView {
         toast_overlay: adw::ToastOverlay,
         on_play_track: Rc<dyn Fn(Track)>,
     ) -> Self {
+        let nav = adw::NavigationView::new();
         let scroller = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vexpand(true)
@@ -92,6 +96,18 @@ impl LibraryView {
             .max_children_per_line(4)
             .min_children_per_line(2)
             .build();
+
+        let synced_heading = gtk::Label::new(Some("Synced Playlists"));
+        synced_heading.add_css_class("title-4");
+        synced_heading.set_halign(gtk::Align::Start);
+        synced_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        synced_heading.set_visible(false);
+
+        let synced_list = gtk::ListBox::new();
+        synced_list.add_css_class("boxed-list");
+        synced_list.set_selection_mode(gtk::SelectionMode::None);
+        synced_list.set_visible(false);
+
         let tracks_list = gtk::ListBox::new();
         tracks_list.add_css_class("boxed-list");
         tracks_list.set_selection_mode(gtk::SelectionMode::None);
@@ -100,12 +116,21 @@ impl LibraryView {
         yt_picks_list.add_css_class("boxed-list");
         yt_picks_list.set_selection_mode(gtk::SelectionMode::None);
 
+        let root_page = adw::NavigationPage::builder()
+            .title("Library")
+            .child(&scroller)
+            .build();
+        nav.add(&root_page);
+
         let view = Self {
-            root: scroller.clone(),
+            root: nav,
+            synced_list: synced_list.clone(),
+            synced_heading: synced_heading.clone(),
             tracks_list: tracks_list.clone(),
             yt_picks_list: yt_picks_list.clone(),
             stats_label: stats_label.clone(),
             controller: controller.clone(),
+            toast_overlay: toast_overlay.clone(),
             on_play_track: on_play_track.clone(),
         };
 
@@ -130,6 +155,9 @@ impl LibraryView {
         }
         vbox.append(&filter_row);
 
+        vbox.append(&synced_heading);
+        vbox.append(&synced_list);
+
         // Quick picks (YouTube Music Home)
         let yt_heading = gtk::Label::new(Some("Quick picks"));
         yt_heading.add_css_class("title-4");
@@ -139,9 +167,10 @@ impl LibraryView {
         vbox.append(&yt_picks_list);
 
         // Local & Offline Songs
-        let songs_heading = gtk::Label::new(Some("Songs"));
-        songs_heading.add_css_class("title-3");
+        let songs_heading = gtk::Label::new(Some("Songs & Downloads"));
+        songs_heading.add_css_class("title-4");
         songs_heading.set_halign(gtk::Align::Start);
+        songs_heading.set_ellipsize(gtk::pango::EllipsizeMode::End);
         vbox.append(&songs_heading);
         vbox.append(&tracks_list);
 
@@ -205,35 +234,204 @@ impl LibraryView {
             stats.total_plays, stats.total_minutes, stats.streak_days
         ));
 
+        let downloaded_ids = state.downloaded_video_ids();
+
+        // Synced Apple Music & Spotify playlists
+        clear_listbox(&self.synced_list);
+        let synced: Vec<YtCollection> = state
+            .synced_apple_playlists
+            .iter()
+            .chain(state.synced_spotify_playlists.iter())
+            .cloned()
+            .collect();
+        let has_synced = !synced.is_empty();
+        self.synced_heading.set_visible(has_synced);
+        self.synced_list.set_visible(has_synced);
+        for col in synced.into_iter().take(25) {
+            let row = adw::ActionRow::builder()
+                .title(&*glib::markup_escape_text(&col.title))
+                .subtitle(&*glib::markup_escape_text(&col.subtitle))
+                .activatable(true)
+                .build();
+            let chevron = gtk::Image::from_icon_name("go-next-symbolic");
+            chevron.add_css_class("dim-label");
+            row.add_suffix(&chevron);
+            let v = self.clone();
+            let col_c = col.clone();
+            row.connect_activated(move |_| v.open_synced_playlist(col_c.clone()));
+            self.synced_list.append(&row);
+        }
+
         clear_listbox(&self.yt_picks_list);
         if state.yt_home_tracks.is_empty() {
             let empty = adw::ActionRow::builder()
                 .title("No Quick picks loaded yet")
-                .subtitle("Click \"Refresh Quick picks\" to load your YouTube Music home shelves")
+                .subtitle("Click the refresh icon above to load YouTube Music picks")
                 .build();
             self.yt_picks_list.append(&empty);
         } else {
             for t in state.yt_home_tracks.iter().take(12) {
-                self.yt_picks_list.append(&self.make_track_row(t, state.favorite_ids.contains(&t.id)));
+                let is_dl = t
+                    .yt_video_id
+                    .as_ref()
+                    .map(|id| downloaded_ids.contains(id))
+                    .unwrap_or(false);
+                self.yt_picks_list.append(&self.make_track_row(
+                    t,
+                    state.favorite_ids.contains(&t.id),
+                    is_dl,
+                    false,
+                ));
             }
         }
 
         clear_listbox(&self.tracks_list);
         let filtered = state.filtered_tracks();
+        let is_offline_tab = state.active_filter == LibraryFilter::Offline;
         if filtered.is_empty() {
             let empty = adw::ActionRow::builder()
-                .title("No tracks match this filter")
-                .subtitle("Scan your ~/Music folder for FLAC, WAV, OPUS, and MP3 files")
+                .title(if is_offline_tab {
+                    "No downloaded songs yet"
+                } else {
+                    "No tracks match this filter"
+                })
+                .subtitle(if is_offline_tab {
+                    "Tap the download button on any track in Search or Quick picks"
+                } else {
+                    "Scan your ~/Music folder for FLAC, WAV, OPUS, and MP3 files"
+                })
                 .build();
             self.tracks_list.append(&empty);
         } else {
             for t in filtered.iter().take(150) {
-                self.tracks_list.append(&self.make_track_row(t, state.favorite_ids.contains(&t.id)));
+                let is_dl = t
+                    .yt_video_id
+                    .as_ref()
+                    .map(|id| downloaded_ids.contains(id))
+                    .unwrap_or(false);
+                self.tracks_list.append(&self.make_track_row(
+                    t,
+                    state.favorite_ids.contains(&t.id),
+                    is_dl,
+                    is_offline_tab && is_dl,
+                ));
             }
         }
     }
 
-    fn make_track_row(&self, track: &Track, is_fav: bool) -> adw::ActionRow {
+    fn open_synced_playlist(&self, col: YtCollection) {
+        let ctrl = self.controller.clone();
+        let toasts = self.toast_overlay.clone();
+        let v_c = self.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<Result<YtCollectionDetail, String>>();
+        ctrl.runtime.spawn(async move {
+            let _ = tx.send(ctrl.open_collection(&col).await);
+        });
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            match rx.try_recv() {
+                Ok(Ok(detail)) => {
+                    v_c.push_playlist_detail(detail);
+                    glib::ControlFlow::Break
+                }
+                Ok(Err(err)) => {
+                    toasts.add_toast(adw::Toast::new(&err));
+                    glib::ControlFlow::Break
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(_) => glib::ControlFlow::Break,
+            }
+        });
+    }
+
+    fn push_playlist_detail(&self, detail: YtCollectionDetail) {
+        let toolbar = adw::ToolbarView::new();
+        let header = adw::HeaderBar::new();
+        toolbar.add_top_bar(&header);
+
+        let scroller = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .build();
+        let clamp = adw::Clamp::builder()
+            .maximum_size(480)
+            .tightening_threshold(240)
+            .margin_top(12)
+            .margin_bottom(20)
+            .margin_start(12)
+            .margin_end(12)
+            .build();
+
+        let vbox = gtk::Box::new(Orientation::Vertical, 12);
+        let title = gtk::Label::new(Some(&detail.title));
+        title.add_css_class("title-3");
+        title.set_halign(gtk::Align::Start);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let sub = gtk::Label::new(Some(&detail.subtitle));
+        sub.add_css_class("dim-label");
+        sub.set_halign(gtk::Align::Start);
+        sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let play_all = gtk::Button::with_label("Play All");
+        play_all.add_css_class("suggested-action");
+        play_all.add_css_class("pill");
+        play_all.set_halign(gtk::Align::Start);
+        if let Some(first) = detail.tracks.first().cloned() {
+            let ctrl = self.controller.clone();
+            let tracks_q = detail.tracks.clone();
+            let on_play = self.on_play_track.clone();
+            play_all.connect_clicked(move |_| {
+                if let Ok(mut st) = ctrl.ui_state.write() {
+                    st.yt_queue = tracks_q.clone();
+                }
+                on_play(first.clone());
+            });
+        } else {
+            play_all.set_sensitive(false);
+        }
+
+        let state = self.controller.ui_state.read().map(|s| s.clone()).unwrap_or_default();
+        let downloaded_ids = state.downloaded_video_ids();
+
+        let list = gtk::ListBox::new();
+        list.add_css_class("boxed-list");
+        list.set_selection_mode(gtk::SelectionMode::None);
+        for t in &detail.tracks {
+            let is_dl = t
+                .yt_video_id
+                .as_ref()
+                .map(|id| downloaded_ids.contains(id))
+                .unwrap_or(false);
+            list.append(&self.make_track_row(
+                t,
+                state.favorite_ids.contains(&t.id),
+                is_dl,
+                false,
+            ));
+        }
+
+        vbox.append(&title);
+        vbox.append(&sub);
+        vbox.append(&play_all);
+        vbox.append(&list);
+        clamp.set_child(Some(&vbox));
+        scroller.set_child(Some(&clamp));
+        toolbar.set_content(Some(&scroller));
+
+        let page = adw::NavigationPage::builder()
+            .title(&detail.title)
+            .child(&toolbar)
+            .build();
+        self.root.push(&page);
+    }
+
+    fn make_track_row(
+        &self,
+        track: &Track,
+        is_fav: bool,
+        is_downloaded: bool,
+        allow_delete_download: bool,
+    ) -> adw::ActionRow {
         let subtitle = if track.is_lossless {
             format!("{} · {} · LOSSLESS", track.artist, track.album)
         } else {
@@ -245,10 +443,69 @@ impl LibraryView {
             .activatable(true)
             .build();
 
-        let dur = gtk::Label::new(Some(&track.formatted_duration()));
-        dur.add_css_class("dim-label");
-        dur.add_css_class("caption");
-        row.add_suffix(&dur);
+        if allow_delete_download {
+            if let Some(vid) = track.yt_video_id.clone() {
+                let del_btn = gtk::Button::from_icon_name("user-trash-symbolic");
+                del_btn.add_css_class("flat");
+                del_btn.add_css_class("circular");
+                del_btn.set_valign(gtk::Align::Center);
+                del_btn.set_tooltip_text(Some("Remove offline download"));
+                let v = self.clone();
+                del_btn.connect_clicked(move |_| {
+                    v.controller.delete_download(&vid);
+                    v.refresh();
+                    v.toast_overlay.add_toast(adw::Toast::new("Removed offline download"));
+                });
+                row.add_suffix(&del_btn);
+            }
+        } else if track.yt_video_id.is_some() || track.content_uri.is_none() {
+            let dl_btn = gtk::Button::from_icon_name(if is_downloaded {
+                "emblem-ok-symbolic"
+            } else {
+                "folder-download-symbolic"
+            });
+            dl_btn.add_css_class("flat");
+            dl_btn.add_css_class("circular");
+            dl_btn.set_valign(gtk::Align::Center);
+            dl_btn.set_tooltip_text(Some(if is_downloaded {
+                "Downloaded"
+            } else {
+                "Download for offline playback"
+            }));
+            let v = self.clone();
+            let tc = track.clone();
+            let btn_c = dl_btn.clone();
+            dl_btn.connect_clicked(move |_| {
+                btn_c.set_sensitive(false);
+                let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+                let ctrl = v.controller.clone();
+                let t_bg = tc.clone();
+                ctrl.runtime.spawn(async move {
+                    let _ = tx.send(ctrl.download_track(&t_bg).await);
+                });
+                let v_done = v.clone();
+                let btn_done = btn_c.clone();
+                glib::timeout_add_local(std::time::Duration::from_millis(120), move || {
+                    match rx.try_recv() {
+                        Ok(Ok(msg)) => {
+                            btn_done.set_icon_name("emblem-ok-symbolic");
+                            btn_done.set_sensitive(true);
+                            v_done.refresh();
+                            v_done.toast_overlay.add_toast(adw::Toast::new(&msg));
+                            glib::ControlFlow::Break
+                        }
+                        Ok(Err(err)) => {
+                            btn_done.set_sensitive(true);
+                            v_done.toast_overlay.add_toast(adw::Toast::new(&err));
+                            glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                        Err(_) => glib::ControlFlow::Break,
+                    }
+                });
+            });
+            row.add_suffix(&dl_btn);
+        }
 
         let fav_btn = gtk::Button::from_icon_name(if is_fav {
             "starred-symbolic"
