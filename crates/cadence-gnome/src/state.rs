@@ -499,7 +499,7 @@ impl AppController {
         if let Ok(mut st) = self.ui_state.write() {
             st.downloaded_tracks = updated;
         }
-        Ok(format!("Downloaded "{}"", track.title))
+        Ok(format!("Downloaded \"{}\"", track.title))
     }
 
     pub fn delete_download(&self, video_id: &str) {
