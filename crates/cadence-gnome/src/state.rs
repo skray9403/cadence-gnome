@@ -44,7 +44,7 @@ impl AppController {
         let prefs = prefs_repo.load();
         let extras = CadenceExtrasStore::xdg_default();
         let downloads = DownloadManager::xdg_default();
-        let http = &self.http;
+        let http = reqwest::Client::new();
         let innertube = InnerTubeClient::new();
         let apple = AppleMusicMatcher::xdg_default();
         let lyrics_repo = LyricsRepository::xdg_default();
