@@ -33,11 +33,19 @@ rand = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
-# Native GNOME 51 / Fedora 45 toolkit stack (matches fedora-preview)
+# Native GNOME 51 / Fedora 45 toolkit stack + pure-Rust Symphonia & PipeWire audio
 libadwaita = { version = "0.9.2", features = ["v1_6"] }
 gtk4 = { version = "0.11", features = ["v4_14"] }
-gdk4 = "0.11"
-gio = "0.22"
-glib = "0.22"
-gstreamer = "0.23"
+gdk4 = { version = "0.11" }
+gio = { version = "0.22" }
+glib = { version = "0.22" }
+symphonia = { version = "0.5", default-features = false, features = ["aac", "alac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+cpal = { version = "0.18", features = ["pipewire"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

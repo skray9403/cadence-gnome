@@ -490,7 +490,7 @@ impl InnerTubeClient {
                 .and_then(|s| s.get("adaptiveFormats"))
                 .and_then(Value::as_array)?;
 
-            let best = formats
+            let audio_formats: Vec<&Value> = formats
                 .iter()
                 .filter(|f| {
                     f.get("mimeType")
@@ -499,7 +499,25 @@ impl InnerTubeClient {
                         .unwrap_or(false)
                         && f.get("url").and_then(Value::as_str).is_some()
                 })
-                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0));
+                .collect();
+
+            // Prefer MP4/AAC-LC (natively decoded in pure Rust by Symphonia), fallback to any audio stream
+            let best = audio_formats
+                .iter()
+                .copied()
+                .filter(|f| {
+                    f.get("mimeType")
+                        .and_then(Value::as_str)
+                        .map(|m| m.starts_with("audio/mp4"))
+                        .unwrap_or(false)
+                })
+                .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                .or_else(|| {
+                    audio_formats
+                        .iter()
+                        .copied()
+                        .max_by_key(|f| f.get("bitrate").and_then(Value::as_u64).unwrap_or(0))
+                });
 
             if let Some(fmt) = best {
                 let url = fmt.get("url")?.as_str()?.to_string();

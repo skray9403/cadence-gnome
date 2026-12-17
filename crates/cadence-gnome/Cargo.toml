@@ -16,7 +16,8 @@ gnome = [
     "dep:gdk4",
     "dep:gio",
     "dep:glib",
-    "dep:gstreamer",
+    "dep:symphonia",
+    "dep:cpal",
     "dep:zbus",
     "dep:tracing-subscriber",
     "dep:color-thief",
@@ -37,6 +38,7 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 lofty.workspace = true
 reqwest.workspace = true
+urlencoding.workspace = true
 color-thief = { version = "0.2.1", optional = true }
 
 libadwaita = { workspace = true, optional = true }
@@ -44,5 +46,6 @@ gtk4 = { workspace = true, optional = true }
 gdk4 = { workspace = true, optional = true }
 gio = { workspace = true, optional = true }
 glib = { workspace = true, optional = true }
-gstreamer = { workspace = true, optional = true }
+symphonia = { workspace = true, optional = true }
+cpal = { workspace = true, optional = true }
 zbus = { workspace = true, optional = true }

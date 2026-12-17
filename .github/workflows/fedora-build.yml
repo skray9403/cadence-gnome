@@ -30,8 +30,9 @@ jobs:
             pkg-config \
             gtk4-devel \
             libadwaita-devel \
-            gstreamer1-devel \
-            gstreamer1-plugins-base-devel \
+            pipewire-devel \
+            alsa-lib-devel \
+            clang-devel \
             openssl-devel
 
       - name: Checkout repository

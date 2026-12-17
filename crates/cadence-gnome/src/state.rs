@@ -17,6 +17,7 @@ use std::sync::{Arc, RwLock};
 #[derive(Clone)]
 pub struct AppController {
     pub runtime: Arc<tokio::runtime::Runtime>,
+    pub http: reqwest::Client,
     pub prefs_repo: PreferencesRepository,
     pub extras: CadenceExtrasStore,
     pub downloads: DownloadManager,
@@ -34,6 +35,7 @@ impl AppController {
     pub fn new() -> Self {
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
                 .expect("tokio runtime"),
@@ -42,6 +44,7 @@ impl AppController {
         let prefs = prefs_repo.load();
         let extras = CadenceExtrasStore::xdg_default();
         let downloads = DownloadManager::xdg_default();
+        let http = &self.http;
         let innertube = InnerTubeClient::new();
         let apple = AppleMusicMatcher::xdg_default();
         let lyrics_repo = LyricsRepository::xdg_default();
@@ -80,6 +83,7 @@ impl AppController {
 
         Self {
             runtime,
+            http,
             prefs_repo,
             extras,
             downloads,
@@ -331,7 +335,7 @@ impl AppController {
         } else {
             format!("sp_dc={sp_dc}")
         };
-        let http = reqwest::Client::new();
+        let http = &self.http;
         let resp = http
             .get("https://open.spotify.com/get_access_token?reason=transport&productType=web_player")
             .header("Cookie", cookie_header)
@@ -351,7 +355,7 @@ impl AppController {
 
     pub async fn sync_spotify_library(&self) -> Result<usize, String> {
         let token = self.fetch_spotify_access_token().await?;
-        let http = reqwest::Client::new();
+        let http = &self.http;
         let resp = http
             .get("https://api.spotify.com/v1/me/playlists?limit=50")
             .header("Authorization", format!("Bearer {token}"))
@@ -402,7 +406,7 @@ impl AppController {
         title: &str,
     ) -> Result<YtCollectionDetail, String> {
         let token = self.fetch_spotify_access_token().await?;
-        let http = reqwest::Client::new();
+        let http = &self.http;
         let url = format!("https://api.spotify.com/v1/playlists/{playlist_id}/tracks?limit=100");
         let resp = http
             .get(&url)

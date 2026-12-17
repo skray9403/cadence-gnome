@@ -18,8 +18,6 @@ fn main() -> glib::ExitCode {
         )
         .init();
 
-    gstreamer::init().expect("Failed to initialize GStreamer");
-
     let app = libadwaita::Application::builder()
         .application_id("io.github.cadence_music.App")
         .build();
